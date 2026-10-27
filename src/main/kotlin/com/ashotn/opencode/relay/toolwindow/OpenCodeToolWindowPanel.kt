@@ -66,6 +66,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     private var clientExited = false
     private var disposed = false
     private val terminalContent = JPanel(BorderLayout())
+    private val sessionsPanel = SessionsPanel(project)
     private val reviewPanel = createReviewPlaceholder()
 
     // Split pane that stacks content (top) and TUI (bottom).
@@ -84,6 +85,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     init {
         add(splitPane, BorderLayout.CENTER)
         Disposer.register(plugin, this)
+        Disposer.register(this, sessionsPanel)
         project.messageBus.connect(this).subscribe(
             OpenCodeInfoChangedListener.TOPIC,
             OpenCodeInfoChangedListener { restartTerminal() },
@@ -94,6 +96,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
                 swapTuiPanelIfEngineChanged()
                 if (!old.inlineTerminalEnabled && new.inlineTerminalEnabled) clientExited = false
                 if (old.serverEnvironmentVariables != new.serverEnvironmentVariables) {
+                    sessionsPanel.reset()
                     tuiPanel.stop()
                     clientExited = false
                 }
@@ -152,6 +155,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
             collapseSplit(showTopSection = false, dividerLocation = 0)
         }
 
+        sessionsPanel.setAreaVisible(toolWindowVisible && reviewPanel.isVisible)
         buildContent()
     }
 
@@ -230,22 +234,20 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     }
 
     private fun createReviewPlaceholder(): JSplitPane {
-        val sections = listOf("Sessions", "Files").map { title ->
-            JPanel(BorderLayout()).apply {
-                add(JLabel(title).apply {
-                    border = JBUI.Borders.empty(4, 8)
-                    isEnabled = false
-                }, BorderLayout.NORTH)
-                val list = JBList<String>().apply {
-                    isEnabled = false
-                    emptyText.text = "Awaiting V2 support"
-                    visibleRowCount = 3
-                }
-                add(JBScrollPane(list), BorderLayout.CENTER)
-                minimumSize = JBUI.size(60, 60)
+        val filesPanel = JPanel(BorderLayout()).apply {
+            add(JLabel("Files").apply {
+                border = JBUI.Borders.empty(4, 8)
+                isEnabled = false
+            }, BorderLayout.NORTH)
+            val list = JBList<String>().apply {
+                isEnabled = false
+                emptyText.text = "Awaiting V2 support"
+                visibleRowCount = 3
             }
+            add(JBScrollPane(list), BorderLayout.CENTER)
+            minimumSize = JBUI.size(60, 60)
         }
-        return JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sections[0], sections[1]).apply {
+        return JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sessionsPanel, filesPanel).apply {
             resizeWeight = 0.85
             isContinuousLayout = true
             dividerSize = JBUI.scale(2)
