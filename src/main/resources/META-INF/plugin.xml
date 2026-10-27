@@ -32,27 +32,7 @@
                 implementation="com.ashotn.opencode.relay.terminal.OpenCodeFileMentionFilterProvider"/>
     </extensions>
 
-    <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
-        <allowedActionsProvider
-                implementation="com.ashotn.opencode.relay.terminal.NewSessionTerminalAllowedActionsProvider"/>
-    </extensions>
-
     <actions>
-        <!-- Actions registered programmatically via toolWindow.setTitleActions() -->
-
-        <action
-                id="com.ashotn.opencode.relay.actions.NewSessionAction"
-                class="com.ashotn.opencode.relay.actions.NewSessionAction">
-            <keyboard-shortcut keymap="$default" first-keystroke="shift F12"/>
-        </action>
-
-        <action
-                id="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction"
-                class="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction">
-            <!-- Global shortcut when panel is not focused -->
-            <keyboard-shortcut keymap="$default" first-keystroke="alt shift ESCAPE"/>
-        </action>
-
         <action
                 id="com.ashotn.opencode.relay.actions.SendSelectionAction"
                 class="com.ashotn.opencode.relay.actions.SendSelectionAction">

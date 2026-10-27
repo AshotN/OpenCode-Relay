@@ -140,6 +140,12 @@ class ClassicTuiPanel(
 
     override val isStarted: Boolean get() = terminalWidget != null && !terminated
 
+    override fun pasteText(text: String): Boolean {
+        val panel = terminalPanel ?: return false
+        sendBracketedPaste(panel, text)
+        return true
+    }
+
     override fun stop() = tearDown()
 
     private fun tearDown() {

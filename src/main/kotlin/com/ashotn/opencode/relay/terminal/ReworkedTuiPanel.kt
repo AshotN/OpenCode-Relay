@@ -188,6 +188,12 @@ class ReworkedTuiPanel(
     /** True while a terminal session is live. */
     override val isStarted: Boolean get() = terminalView != null && !terminated
 
+    override fun pasteText(text: String): Boolean {
+        val view = terminalView ?: return false
+        view.createSendTextBuilder().useBracketedPasteMode().send(text)
+        return true
+    }
+
     private fun handleTermination() {
         if (terminated) return
         terminated = true

@@ -32,4 +32,7 @@ interface TuiPanel : Disposable {
 
     /** Requests focus for the terminal input widget. */
     fun focusTerminal()
+
+    /** Sends a bracketed paste without requesting focus or submitting. Must be called on the EDT. */
+    fun pasteText(text: String): Boolean
 }

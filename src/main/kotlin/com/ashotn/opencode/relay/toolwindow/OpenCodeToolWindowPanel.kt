@@ -37,6 +37,12 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     companion object {
         private const val TOOL_WINDOW_ID = "OpenCode Relay"
 
+        fun getInstance(project: Project): OpenCodeToolWindowPanel? =
+            ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)
+                ?.contentManagerIfCreated?.contents
+                ?.mapNotNull { it.component as? OpenCodeToolWindowPanel }
+                ?.firstOrNull()
+
         /** Installs a theme-adaptive, 1px divider on [pane] so it matches the IDE border color. */
         fun applyThemedDivider(pane: JSplitPane) {
             pane.setUI(object : BasicSplitPaneUI() {
@@ -165,6 +171,17 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
 
     fun focusTerminal() {
         tuiPanel.focusTerminal()
+    }
+
+    val isTerminalRunning: Boolean
+        get() = tuiPanel.isStarted
+
+    fun pasteText(text: String): Boolean {
+        ApplicationManager.getApplication().assertIsDispatchThread()
+        // File names must not inject terminal controls or terminate bracketed paste.
+        if (text.isBlank() || text.any { it.isISOControl() }) return false
+        // shortcut: paste follows native input focus, replace with a client-targeted draft API when available.
+        return tuiPanel.pasteText(text)
     }
 
     /**
