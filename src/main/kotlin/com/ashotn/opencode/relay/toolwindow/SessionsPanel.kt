@@ -1,6 +1,7 @@
 package com.ashotn.opencode.relay.toolwindow
 
 import com.ashotn.opencode.relay.actions.ActionStrings
+import com.ashotn.opencode.relay.actions.ClearSelectedSessionAction
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
@@ -15,7 +16,9 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
@@ -45,7 +48,7 @@ import javax.swing.ListSelectionModel
 internal class SessionsPanel(
     private val project: Project,
     private val readConnection: () -> ApiResult<OpenCodeConnection?> = { ManagedServiceClient().readConnection(project) },
-) : JPanel(BorderLayout()), Disposable {
+) : JPanel(BorderLayout()), Disposable, UiDataProvider {
     private val model = DefaultListModel<SessionListItem>()
     private val sessions = JBList(model).apply {
         selectionMode = ListSelectionModel.SINGLE_SELECTION
@@ -82,9 +85,11 @@ internal class SessionsPanel(
     private var areaVisible = false
 
     init {
+        val clearSelection = checkNotNull(ActionManager.getInstance().getAction(ClearSelectedSessionAction::class.java.name))
+        clearSelection.registerCustomShortcutSet(this, this)
         val actions = DefaultActionGroup().apply {
             add(unavailableAction(ActionStrings.NEW_SESSION, AllIcons.General.Add))
-            add(unavailableAction(ActionStrings.CLEAR_SELECTED_SESSION, AllIcons.Actions.ClearCash))
+            add(clearSelection)
             add(unavailableAction(ActionStrings.RENAME_SESSION, AllIcons.Actions.InlayRenameInNoCodeFiles))
             add(unavailableAction(ActionStrings.DELETE_SESSION, AllIcons.Actions.GC))
             add(refreshAction)
@@ -93,6 +98,9 @@ internal class SessionsPanel(
             ActionManager.getInstance().createActionToolbar("OpenCode.SessionListHeader", actions, true).apply {
                 targetComponent = sessions
             }
+        sessions.addListSelectionListener {
+            if (!it.valueIsAdjusting) toolbar.updateActionsAsync()
+        }
         border = JBUI.Borders.emptyRight(4)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
@@ -105,6 +113,10 @@ internal class SessionsPanel(
         }, BorderLayout.NORTH)
         add(JBScrollPane(sessions), BorderLayout.CENTER)
         minimumSize = JBUI.size(200, 60)
+    }
+
+    override fun uiDataSnapshot(sink: DataSink) {
+        sink[ClearSelectedSessionAction.SESSION_LIST] = sessions
     }
 
     private fun unavailableAction(strings: ActionStrings, icon: Icon) =

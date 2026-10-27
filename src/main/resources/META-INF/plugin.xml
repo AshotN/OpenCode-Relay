@@ -34,6 +34,12 @@
 
     <actions>
         <action
+                id="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction"
+                class="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction">
+            <keyboard-shortcut keymap="$default" first-keystroke="ESCAPE"/>
+        </action>
+
+        <action
                 id="com.ashotn.opencode.relay.actions.SendSelectionAction"
                 class="com.ashotn.opencode.relay.actions.SendSelectionAction">
             <keyboard-shortcut keymap="$default" first-keystroke="alt X"/>

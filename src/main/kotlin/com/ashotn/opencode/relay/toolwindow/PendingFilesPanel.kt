@@ -185,7 +185,7 @@ class PendingFilesPanel(private val project: Project, parentDisposable: Disposab
             add(
                 ActionManager.getInstance()
                     .getAction(ClearSelectedSessionAction::class.java.name)
-                    ?: ClearSelectedSessionAction(project)
+                    ?: ClearSelectedSessionAction()
             )
             add(renameSessionAction)
             add(deleteSessionAction)
