@@ -6,12 +6,14 @@ import com.ashotn.opencode.relay.integration.OpenCodeTestEnvironmentFactory
 import com.ashotn.opencode.relay.integration.OpenCodeTestEventCollector
 import com.ashotn.opencode.relay.integration.OpenCodeTestVersions
 import com.ashotn.opencode.relay.ipc.OpenCodeEvent
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 import kotlin.test.assertIs
 
 @RunWith(Parameterized::class)
+@Ignore("V1 HTTP transport is a compile-only stub; port the live harness to V2 before running")
 class OpenCodeSessionStateLiveTest(
     private val version: String,
 ) {

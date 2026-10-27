@@ -11,6 +11,7 @@ import com.ashotn.opencode.relay.api.session.SessionDiffFile
 import com.ashotn.opencode.relay.api.session.SessionDiffSnapshot
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.ipc.SessionDiffStatus
+import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -23,6 +24,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 @RunWith(Parameterized::class)
+@Ignore("V1 HTTP transport is a compile-only stub; port the live harness to V2 before running")
 class OpenCodeDiffLiveTest(
     private val version: String,
 ) {

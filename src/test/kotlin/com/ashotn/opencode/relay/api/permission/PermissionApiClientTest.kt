@@ -3,11 +3,13 @@ package com.ashotn.opencode.relay.api.permission
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.withTestServer
+import org.junit.Ignore
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+@Ignore("V1 HTTP transport is a compile-only stub; migrate this client and its tests to V2")
 class PermissionApiClientTest {
 
     @Test

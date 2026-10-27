@@ -3,6 +3,8 @@ package com.ashotn.opencode.relay.api.transport
 import com.ashotn.opencode.relay.api.withTestServer
 import org.junit.Test
 import java.net.ServerSocket
+import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -19,7 +21,7 @@ class OpenCodeHttpTransportTest {
             }
 
             val transport = OpenCodeHttpTransport()
-            val result = transport.get(port, "/ok")
+            val result = transport.get(URI("http://127.0.0.1:$port/ok"), authorizationHeader = null)
 
             val success = assertIs<ApiResult.Success<String?>>(result)
             assertEquals("{\"status\":\"ok\"}", success.value)
@@ -36,7 +38,7 @@ class OpenCodeHttpTransportTest {
             }
 
             val transport = OpenCodeHttpTransport()
-            val result = transport.get(port, "/boom")
+            val result = transport.get(URI("http://127.0.0.1:$port/boom"), authorizationHeader = null)
 
             val failure = assertIs<ApiResult.Failure>(result)
             val error = assertIs<ApiError.HttpError>(failure.error)
@@ -46,31 +48,26 @@ class OpenCodeHttpTransportTest {
     }
 
     @Test
-    fun `postJson sends json body and headers`() {
+    fun `V1 stubs fail without requests or credential lookups`() {
         withTestServer { server, port ->
-            var capturedMethod = ""
-            var capturedAccept = ""
-            var capturedContentType = ""
-            var capturedBody = ""
-            server.createContext("/submit") { exchange ->
-                capturedMethod = exchange.requestMethod
-                capturedAccept = exchange.requestHeaders.getFirst("Accept") ?: ""
-                capturedContentType = exchange.requestHeaders.getFirst("Content-Type") ?: ""
-                capturedBody = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
-
-                val response = "true"
-                exchange.sendResponseHeaders(200, response.toByteArray(Charsets.UTF_8).size.toLong())
-                exchange.responseBody.use { it.write(response.toByteArray(Charsets.UTF_8)) }
+            val requests = AtomicInteger()
+            server.createContext("/") { exchange ->
+                requests.incrementAndGet()
+                exchange.sendResponseHeaders(200, -1)
+                exchange.close()
             }
 
-            val transport = OpenCodeHttpTransport()
-            val result = transport.post(port, "/submit", "{\"text\":\"hello\"}")
-
-            assertIs<ApiResult.Success<String?>>(result)
-            assertEquals("POST", capturedMethod)
-            assertEquals("application/json", capturedAccept)
-            assertEquals("application/json", capturedContentType)
-            assertEquals("{\"text\":\"hello\"}", capturedBody)
+            val transport = OpenCodeHttpTransport(authorizationHeaderProvider = { error("V1 credentials requested") })
+            for (result in listOf(
+                transport.get(port, "/"),
+                transport.post(port, "/", "{}"),
+                transport.patch(port, "/", "{}"),
+                transport.delete(port, "/"),
+            )) {
+                val failure = assertIs<ApiResult.Failure>(result)
+                assertEquals("V1 API transport is disconnected", assertIs<ApiError.NetworkError>(failure.error).message)
+            }
+            assertEquals(0, requests.get())
         }
     }
 
@@ -86,8 +83,8 @@ class OpenCodeHttpTransportTest {
                 exchange.responseBody.use { it.write(response.toByteArray(Charsets.UTF_8)) }
             }
 
-            val transport = OpenCodeHttpTransport(authorizationHeaderProvider = { "Basic abc123" })
-            val result = transport.get(port, "/auth")
+            val transport = OpenCodeHttpTransport(authorizationHeaderProvider = { error("V1 credentials requested") })
+            val result = transport.get(URI("http://127.0.0.1:$port/auth"), authorizationHeader = "Basic abc123")
 
             assertIs<ApiResult.Success<String?>>(result)
             assertEquals("Basic abc123", capturedAuthorization)
@@ -126,8 +123,8 @@ class OpenCodeHttpTransportTest {
 
             val transport = OpenCodeHttpTransport(defaultConnectTimeoutMs = 3_000, defaultReadTimeoutMs = 3_000)
             val result = transport.get(
-                port = port,
-                path = "/slow",
+                uri = URI("http://127.0.0.1:$port/slow"),
+                authorizationHeader = null,
                 timeouts = OpenCodeHttpTransport.Timeouts(readTimeoutMs = 75),
             )
 
@@ -141,7 +138,7 @@ class OpenCodeHttpTransportTest {
         val closedPort = ServerSocket(0).use { it.localPort }
         val transport = OpenCodeHttpTransport(defaultConnectTimeoutMs = 50, defaultReadTimeoutMs = 50)
 
-        val result = transport.get(closedPort, "/health")
+        val result = transport.get(URI("http://127.0.0.1:$closedPort/api/info"), authorizationHeader = null)
 
         val failure = assertIs<ApiResult.Failure>(result)
         val error = assertIs<ApiError.NetworkError>(failure.error)
