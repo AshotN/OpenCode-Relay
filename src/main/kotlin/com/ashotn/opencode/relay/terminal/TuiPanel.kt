@@ -5,7 +5,7 @@ import javax.swing.JPanel
 
 /**
  * Common contract for the embeddable terminal panel that runs
- * `opencode attach <server-url>` inside the tool window.
+ * the regular OpenCode client inside the tool window.
  *
  * Two implementations exist:
  * - [ClassicTuiPanel] backed by the classic JediTerm widget

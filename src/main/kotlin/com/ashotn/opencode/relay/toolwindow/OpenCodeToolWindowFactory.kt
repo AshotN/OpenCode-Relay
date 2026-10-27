@@ -1,24 +1,19 @@
 package com.ashotn.opencode.relay.toolwindow
 
-import com.ashotn.opencode.relay.OpenCodeIcons
-import com.ashotn.opencode.relay.OpenCodePlugin
-import com.ashotn.opencode.relay.ServerState
-import com.ashotn.opencode.relay.ServerStateListener
-import com.ashotn.opencode.relay.actions.McpServersAction
-import com.ashotn.opencode.relay.actions.OpenBrowserAction
+import com.ashotn.opencode.relay.actions.ActionStrings
 import com.ashotn.opencode.relay.actions.OpenSettingsAction
-import com.ashotn.opencode.relay.actions.OpenTerminalAction
 import com.ashotn.opencode.relay.actions.ResetPluginAction
-import com.ashotn.opencode.relay.actions.StopServerAction
-import com.ashotn.opencode.relay.actions.ToggleBraveModeAction
 import com.ashotn.opencode.relay.actions.ToggleSessionsSectionAction
-import com.intellij.ide.ActivityTracker
-import com.intellij.openapi.application.ApplicationManager
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.ContentFactory
+import javax.swing.Icon
 
 class OpenCodeToolWindowFactory : ToolWindowFactory, DumbAware {
 
@@ -29,33 +24,21 @@ class OpenCodeToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.setTitleActions(
             listOf(
                 ToggleSessionsSectionAction(project),
-                ToggleBraveModeAction(project),
-                McpServersAction(project),
-                OpenTerminalAction(project),
-                OpenBrowserAction(project),
-                StopServerAction(project),
+                unavailableLauncher(ActionStrings.OPEN_TERMINAL.text, AllIcons.Debugger.Console),
+                unavailableLauncher(ActionStrings.OPEN_BROWSER.text, AllIcons.Toolwindows.WebToolWindow),
                 ResetPluginAction(project),
-                OpenSettingsAction(project)
+                OpenSettingsAction(project),
             )
         )
-
-        // Update tool window icon based on server connection state
-        val plugin = OpenCodePlugin.getInstance(project)
-        val listener = ServerStateListener { state ->
-            ApplicationManager.getApplication().invokeLater {
-                toolWindow.setIcon(
-                    if (state == ServerState.READY) OpenCodeIcons.Connected
-                    else OpenCodeIcons.Disconnected
-                )
-                ActivityTracker.getInstance().inc()
-            }
-        }
-        plugin.addListener(listener)
-        content.setDisposer { plugin.removeListener(listener) }
-        // Set initial icon based on current state
-        toolWindow.setIcon(
-            if (plugin.serverState == ServerState.READY) OpenCodeIcons.Connected else OpenCodeIcons.Disconnected
-        )
-        ActivityTracker.getInstance().inc()
     }
+
+    private fun unavailableLauncher(text: String, icon: Icon) =
+        object : DumbAwareAction(text, "Awaiting V2 support", icon) {
+            override fun getActionUpdateThread() = ActionUpdateThread.BGT
+            override fun update(e: AnActionEvent) {
+                e.presentation.isEnabled = false
+            }
+
+            override fun actionPerformed(e: AnActionEvent) = Unit
+        }
 }

@@ -6,6 +6,29 @@ import java.io.File
 
 internal object OpenCodeProcessEnvironment {
 
+    //TODO: Remove later
+    const val DEVELOPMENT_LAUNCHER_PROPERTY = "opencode.relay.devLauncher"
+
+    fun developmentLauncherPath(): String? = System.getProperty(DEVELOPMENT_LAUNCHER_PROPERTY)
+
+    fun command(executablePath: String, vararg arguments: String): List<String> =
+        if (developmentLauncherPath() != null) {
+            require(executablePath == developmentLauncherPath()) { "Development launches must use the private V2 launcher" }
+            listOf("bash", executablePath) + arguments
+        } else {
+            listOf(executablePath) + arguments
+        }
+
+    fun tuiCommand(
+        executablePath: String,
+        workingDirectory: String,
+        environmentVariables: Map<String, String> = emptyMap(),
+    ): List<String> = terminalCommand(
+        if (developmentLauncherPath() != null) command(executablePath, "--tui")
+        else command(executablePath, workingDirectory),
+        environmentVariables,
+    )
+
     internal var userEnvironmentProvider: () -> Map<String, String> = { EnvironmentUtil.getEnvironmentMap() }
 
     fun configure(
@@ -21,8 +44,9 @@ internal object OpenCodeProcessEnvironment {
         }
     }
 
-    fun pathEnvironmentValue(): String? =
-        pathValue(userEnvironment()) ?: System.getenv("PATH")?.takeIf { it.isNotBlank() }
+    fun pathEnvironmentValue(environmentVariables: Map<String, String> = emptyMap()): String? =
+        environmentVariables.entries.firstOrNull { it.key.trim().equals("PATH", ignoreCase = true) }?.value
+            ?: pathValue(userEnvironment()) ?: System.getenv("PATH")?.takeIf { it.isNotBlank() }
 
     fun terminalCommand(
         command: List<String>,

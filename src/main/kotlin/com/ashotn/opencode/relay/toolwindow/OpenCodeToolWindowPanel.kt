@@ -1,15 +1,8 @@
 package com.ashotn.opencode.relay.toolwindow
 
 import com.ashotn.opencode.relay.OpenCodeExecutableResolutionState
-import com.ashotn.opencode.relay.OpenCodePlugin
 import com.ashotn.opencode.relay.OpenCodeInfoChangedListener
-import com.ashotn.opencode.relay.ServerState
-import com.ashotn.opencode.relay.ServerStateListener
-import com.ashotn.opencode.relay.core.DiffHunksChangedListener
-import com.ashotn.opencode.relay.core.OpenCodeCoreService
-import com.ashotn.opencode.relay.core.session.SessionStateChangedListener
-import com.ashotn.opencode.relay.ipc.PermissionChangedListener
-import com.ashotn.opencode.relay.permission.OpenCodePermissionService
+import com.ashotn.opencode.relay.OpenCodePlugin
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
 import com.ashotn.opencode.relay.settings.OpenCodeSettings.TerminalEngine
 import com.ashotn.opencode.relay.settings.OpenCodeSettingsChangedListener
@@ -25,21 +18,23 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.ui.JBColor
+import com.intellij.ui.components.JBList
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
-import java.awt.CardLayout
 import java.awt.Graphics
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JButton
+import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JSplitPane
+import javax.swing.SwingConstants
 import javax.swing.plaf.basic.BasicSplitPaneDivider
 import javax.swing.plaf.basic.BasicSplitPaneUI
 
 class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayout()), Disposable {
 
     companion object {
-        private const val CARD_CONTENT = "content"
-        private const val CARD_PENDING = "pending"
         private const val TOOL_WINDOW_ID = "OpenCode Relay"
 
         /** Installs a theme-adaptive, 1px divider on [pane] so it matches the IDE border color. */
@@ -57,94 +52,64 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         }
     }
 
-    private var slotDisposable: Disposable = Disposer.newDisposable("OpenCodeToolWindowPanel.slot")
-
-    private val outerCardLayout = CardLayout()
-    private val outerCardPanel = JPanel(outerCardLayout)
-    private val mcpWarningPanel = JetBrainsMcpWarningPanel(project)
-    private val pendingFilesPanel = PendingFilesPanel(project, this)
     private var tuiPanel: TuiPanel = createTuiPanel()
     private var activeTuiEngine: TerminalEngine = configuredTuiEngine()
     private val syncScheduled = AtomicBoolean(false)
     private val plugin = OpenCodePlugin.getInstance(project)
-    private val serverStateListener = ServerStateListener { requestSyncCard() }
     private var expandedDividerLocation: Int? = null
+    private var clientExited = false
     private var disposed = false
+    private val terminalContent = JPanel(BorderLayout())
+    private val reviewPanel = createReviewPlaceholder()
 
     // Split pane that stacks content (top) and TUI (bottom).
-    // The TUI half is hidden until the server is READY.
-    private val splitPane = JSplitPane(JSplitPane.VERTICAL_SPLIT, outerCardPanel, tuiPanel.component.apply {
-        minimumSize = JBUI.size(0, 120)
-    }).apply {
+    private val splitPane = JSplitPane(JSplitPane.VERTICAL_SPLIT, reviewPanel, terminalContent).apply {
         // resizeWeight = 0.0: all resize delta goes to the bottom (terminal) panel.
         // This means when the tool window grows, the terminal expands rather than
         // the session/file section, making the terminal the priority for new space.
         resizeWeight = 0.0
         isContinuousLayout = true
         border = null
-        // Hide the divider bar until the server is READY.
-        dividerSize = 0
-        // Start with the divider all the way down so TUI is not visible yet.
-        dividerLocation = Int.MAX_VALUE
+        dividerSize = JBUI.scale(2)
+        terminalContent.minimumSize = JBUI.size(0, 120)
         applyThemedDivider(this)
     }
 
     init {
-        add(mcpWarningPanel, BorderLayout.NORTH)
         add(splitPane, BorderLayout.CENTER)
-        outerCardPanel.add(JPanel(BorderLayout()), CARD_CONTENT) // placeholder until buildContent runs
-        outerCardPanel.add(pendingFilesPanel, CARD_PENDING)
-
         Disposer.register(plugin, this)
-        Disposer.register(this, slotDisposable)
-        Disposer.register(this, mcpWarningPanel)
-
         project.messageBus.connect(this).subscribe(
-            DiffHunksChangedListener.TOPIC,
-            DiffHunksChangedListener { _ -> requestSyncCard() }
+            OpenCodeInfoChangedListener.TOPIC,
+            OpenCodeInfoChangedListener { restartTerminal() },
         )
-
         project.messageBus.connect(this).subscribe(
-            SessionStateChangedListener.TOPIC,
-            SessionStateChangedListener { requestSyncCard() }
+            OpenCodeSettingsChangedListener.TOPIC,
+            OpenCodeSettingsChangedListener { old, new ->
+                swapTuiPanelIfEngineChanged()
+                if (!old.inlineTerminalEnabled && new.inlineTerminalEnabled) clientExited = false
+                if (old.serverEnvironmentVariables != new.serverEnvironmentVariables) {
+                    tuiPanel.stop()
+                    clientExited = false
+                }
+                requestSyncCard()
+            },
         )
-
-        project.messageBus.connect(this).subscribe(
-            PermissionChangedListener.TOPIC,
-            PermissionChangedListener { requestSyncCard() }
-        )
-
         project.messageBus.connect(this).subscribe(
             ToolWindowManagerListener.TOPIC,
             object : ToolWindowManagerListener {
                 override fun toolWindowShown(toolWindow: ToolWindow) {
                     if (toolWindow.id == TOOL_WINDOW_ID) requestSyncCard()
                 }
-            }
+            },
         )
+        syncCard()
+    }
 
-        plugin.addListener(serverStateListener)
-
-        project.messageBus.connect(this).subscribe(
-            OpenCodeSettingsChangedListener.TOPIC,
-            OpenCodeSettingsChangedListener { _, _ ->
-                swapTuiPanelIfEngineChanged()
-                requestSyncCard()
-            }
-        )
-
-        project.messageBus.connect(this).subscribe(
-            OpenCodeInfoChangedListener.TOPIC,
-            OpenCodeInfoChangedListener { _ ->
-                // Dispose and recreate the slot so the old InstalledPanel is eagerly cleaned up.
-                Disposer.dispose(slotDisposable)
-                slotDisposable = Disposer.newDisposable("OpenCodeToolWindowPanel.slot")
-                Disposer.register(this, slotDisposable)
-                buildContent()
-            }
-        )
-
-        buildContent()
+    fun restartTerminal() {
+        if (disposed || project.isDisposed) return
+        tuiPanel.stop()
+        clientExited = false
+        requestSyncCard()
     }
 
     private fun requestSyncCard() {
@@ -157,70 +122,44 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     }
 
     private fun syncCard() {
+        if (disposed || project.isDisposed) return
         val settings = OpenCodeSettings.getInstance(project)
-        val serverReady = plugin.serverState == ServerState.READY
-        val inlineTerminal = serverReady && settings.inlineTerminalEnabled
+        val inlineTerminal = plugin.executableResolutionState is OpenCodeExecutableResolutionState.Resolved &&
+                settings.inlineTerminalEnabled
         val toolWindowVisible = ToolWindowManager.getInstance(project)
             .getToolWindow(TOOL_WINDOW_ID)
             ?.isVisible == true
 
-        if (inlineTerminal && !tuiPanel.isStarted && toolWindowVisible) {
+        if (inlineTerminal && !clientExited && !tuiPanel.isStarted && toolWindowVisible) {
             tuiPanel.startIfNeeded()
+            if (!tuiPanel.isStarted) clientExited = true
+        } else if (!inlineTerminal) {
+            tuiPanel.stop()
         }
 
-        if (inlineTerminal) {
-            if (tuiPanel.isStarted) {
-                if (!settings.sessionsSectionVisible) {
-                    if (splitPane.dividerSize > 0) {
-                        expandedDividerLocation = splitPane.dividerLocation
-                    }
-                    collapseSplit(showTopSection = false, dividerLocation = 0)
-                } else {
-                    restoreSplitView()
-                }
-            } else {
-                collapseSplit(showTopSection = true)
-            }
+        if (settings.sessionsSectionVisible || !settings.inlineTerminalEnabled) {
+            restoreSplitView()
         } else {
-            // Inline terminal disabled or server not running – stop any running widget
-            // so it doesn't linger in the background, then collapse the divider.
-            if (tuiPanel.isStarted) tuiPanel.stop()
-            collapseSplit(showTopSection = true)
-        }
-
-        val showPending = when (plugin.serverState) {
-            ServerState.READY -> {
-                val diffService = OpenCodeCoreService.getInstance(project)
-                val permissionService = OpenCodePermissionService.getInstance(project)
-                val hasPending = diffService.allTrackedFiles().isNotEmpty()
-                val hasSessions = diffService.listSessions().isNotEmpty()
-                val hasPermission = permissionService.currentPermission() != null
-                hasPending || hasSessions || hasPermission
+            if (splitPane.dividerSize > 0) {
+                expandedDividerLocation = splitPane.dividerLocation
             }
-
-            else -> false
+            collapseSplit(showTopSection = false, dividerLocation = 0)
         }
 
-        outerCardLayout.show(outerCardPanel, if (showPending) CARD_PENDING else CARD_CONTENT)
+        buildContent()
     }
 
-    private fun collapseSplit(showTopSection: Boolean, dividerLocation: Int = Int.MAX_VALUE) {
-        outerCardPanel.isVisible = showTopSection
+    private fun collapseSplit(showTopSection: Boolean, dividerLocation: Int) {
+        reviewPanel.isVisible = showTopSection
         splitPane.dividerSize = 0
         splitPane.dividerLocation = dividerLocation
     }
 
     private fun restoreSplitView() {
-        outerCardPanel.isVisible = true
+        reviewPanel.isVisible = true
         if (splitPane.dividerSize == 0) {
-            ApplicationManager.getApplication().invokeLater {
-                val splitPaneHeight = splitPane.height
-                if (splitPaneHeight > 1 && !project.isDisposed) {
-                    splitPane.dividerSize = JBUI.scale(2)
-                    splitPane.dividerLocation = (expandedDividerLocation ?: (splitPaneHeight * 0.25).toInt())
-                        .coerceIn(1, splitPaneHeight - 1)
-                }
-            }
+            splitPane.dividerSize = JBUI.scale(2)
+            splitPane.dividerLocation = expandedDividerLocation ?: -1
         }
     }
 
@@ -237,41 +176,79 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         val configuredEngine = configuredTuiEngine()
         if (configuredEngine == activeTuiEngine) return
 
-        // Stop and dispose the old panel.
-        if (tuiPanel.isStarted) tuiPanel.stop()
         Disposer.dispose(tuiPanel)
-        splitPane.bottomComponent = null
+        terminalContent.removeAll()
 
-        // Create and wire up the new panel.
         val newPanel = createTuiPanel()
         newPanel.component.minimumSize = JBUI.size(0, 120)
-        splitPane.bottomComponent = newPanel.component
         tuiPanel = newPanel
         activeTuiEngine = configuredEngine
+        clientExited = false
     }
 
     private fun buildContent() {
-        val screen = when (val state = plugin.executableResolutionState) {
+        val screen = when (plugin.executableResolutionState) {
             OpenCodeExecutableResolutionState.Resolving -> ResolvingExecutablePanel()
             OpenCodeExecutableResolutionState.NotFound -> NotInstalledPanel()
-            is OpenCodeExecutableResolutionState.Resolved -> InstalledPanel(project, slotDisposable, state.info)
+            is OpenCodeExecutableResolutionState.Resolved -> {
+                if (!OpenCodeSettings.getInstance(project).inlineTerminalEnabled) {
+                    JLabel("Enable the embedded terminal in OpenCode Relay settings.", SwingConstants.CENTER)
+                } else if (tuiPanel.isStarted) {
+                    tuiPanel.component
+                } else JPanel(BorderLayout()).apply {
+                    add(JLabel("OpenCode client is stopped.", SwingConstants.CENTER), BorderLayout.NORTH)
+                    add(tuiPanel.component, BorderLayout.CENTER)
+                    add(
+                        JButton("Start OpenCode").apply { addActionListener { restartTerminal() } },
+                        BorderLayout.SOUTH
+                    )
+                }
+            }
         }
 
-        // Replace the content card with the new screen
-        val existingContent = outerCardPanel.components.firstOrNull { it != pendingFilesPanel }
-        if (existingContent != null) outerCardPanel.remove(existingContent)
-        outerCardPanel.add(screen, CARD_CONTENT)
-        syncCard()
+        terminalContent.removeAll()
+        terminalContent.add(screen, BorderLayout.CENTER)
         revalidate()
         repaint()
     }
 
-    /** Creates the terminal panel for the configured [OpenCodeSettings.terminalEngine]. */
-    private fun createTuiPanel(): TuiPanel =
-        when (configuredTuiEngine()) {
-            TerminalEngine.CLASSIC -> ClassicTuiPanel(project, this, onTerminated = { requestSyncCard() })
-            TerminalEngine.REWORKED -> ReworkedTuiPanel(project, this, onTerminated = { requestSyncCard() })
+    private fun createReviewPlaceholder(): JSplitPane {
+        val sections = listOf("Sessions", "Files").map { title ->
+            JPanel(BorderLayout()).apply {
+                add(JLabel(title).apply {
+                    border = JBUI.Borders.empty(4, 8)
+                    isEnabled = false
+                }, BorderLayout.NORTH)
+                val list = JBList<String>().apply {
+                    isEnabled = false
+                    emptyText.text = "Awaiting V2 support"
+                    visibleRowCount = 3
+                }
+                add(JBScrollPane(list), BorderLayout.CENTER)
+                minimumSize = JBUI.size(60, 60)
+            }
         }
+        return JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sections[0], sections[1]).apply {
+            resizeWeight = 0.85
+            isContinuousLayout = true
+            dividerSize = JBUI.scale(2)
+            applyThemedDivider(this)
+        }
+    }
+
+    /** Creates the terminal panel for the configured [OpenCodeSettings.terminalEngine]. */
+    private fun createTuiPanel(): TuiPanel {
+        val onTerminated = {
+            if (!disposed && !project.isDisposed) {
+                clientExited = true
+                requestSyncCard()
+            }
+        }
+        return when (configuredTuiEngine()) {
+            TerminalEngine.CLASSIC -> ClassicTuiPanel(project, this, onTerminated)
+            TerminalEngine.REWORKED -> ReworkedTuiPanel(project, this, onTerminated)
+        }
+    }
 
     private fun configuredTuiEngine(): TerminalEngine =
         OpenCodeSettings.getInstance(project).terminalEngine.effectiveForIde()
@@ -279,6 +256,5 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     override fun dispose() {
         if (disposed) return
         disposed = true
-        plugin.removeListener(serverStateListener)
     }
 }

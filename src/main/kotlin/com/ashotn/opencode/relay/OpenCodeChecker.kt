@@ -11,7 +11,6 @@ data class OpenCodeInfo(val path: String, val version: String)
 object OpenCodeChecker {
 
     private val log = logger<OpenCodeChecker>()
-    private val requiredHelpCommands = listOf("opencode serve", "opencode attach")
     private const val COMMAND_TIMEOUT_SECONDS = 10L
     private const val OUTPUT_JOIN_TIMEOUT_MILLIS = 1_000L
 
@@ -85,15 +84,22 @@ object OpenCodeChecker {
      * executable, or null if no valid executable is found.
      *
      * If [userProvidedPath] is non-blank, it is validated (file exists, is runnable on this OS, and
-     * responds to `--version` and `--help`). If it does not pass validation, a warning is
+     * reports an OpenCode V2 version via `--version`). If it does not pass validation, a warning is
      * logged and null is returned immediately (auto-resolve is NOT attempted).
      *
      * If [userProvidedPath] is blank or null, the auto-resolve strategy is used:
      * PATH entries are searched first, followed by common install locations. The first
      * candidate that passes all validation gates is returned.
      */
-    fun findExecutable(userProvidedPath: String? = null): OpenCodeInfo? {
-        val normalizedUserProvidedPath = normalizeUserProvidedPath(userProvidedPath) ?: return autoResolve()
+    fun findExecutable(
+        userProvidedPath: String? = null,
+        environmentVariables: Map<String, String> = emptyMap(),
+    ): OpenCodeInfo? {
+        val developmentLauncher = OpenCodeProcessEnvironment.developmentLauncherPath()
+        if (developmentLauncher != null && developmentLauncher.isBlank()) return null
+        val normalizedUserProvidedPath = normalizeUserProvidedPath(
+            developmentLauncher ?: userProvidedPath,
+        ) ?: return autoResolve(environmentVariables)
 
         val file = File(normalizedUserProvidedPath)
         if (!isCandidateFile(file)) {
@@ -105,7 +111,7 @@ object OpenCodeChecker {
         }
 
         val absolutePath = file.absolutePath
-        return validateCandidate(absolutePath) ?: run {
+        return validateCandidate(absolutePath, environmentVariables) ?: run {
             log.warn("OpenCode executable at user-provided path failed validation: $absolutePath")
             null
         }
@@ -127,7 +133,7 @@ object OpenCodeChecker {
             .toList()
     }
 
-    private fun autoResolve(): OpenCodeInfo? {
+    private fun autoResolve(environmentVariables: Map<String, String>): OpenCodeInfo? {
         val executableNames =
             if (SystemInfo.isWindows) {
                 listOf("opencode", "opencode.cmd", "opencode-cli.exe")
@@ -135,7 +141,7 @@ object OpenCodeChecker {
                 listOf("opencode")
             }
 
-        val pathEnv = OpenCodeProcessEnvironment.pathEnvironmentValue()
+        val pathEnv = OpenCodeProcessEnvironment.pathEnvironmentValue(environmentVariables)
         if (pathEnv.isNullOrBlank()) {
             log.debug("PATH environment variable is empty; skipping PATH scan")
         } else {
@@ -144,7 +150,7 @@ object OpenCodeChecker {
                 for (executableName in executableNames) {
                     val candidate = File(dir, executableName)
                     if (isCandidateFile(candidate)) {
-                        validateCandidate(candidate.absolutePath)?.let { return it }
+                        validateCandidate(candidate.absolutePath, environmentVariables)?.let { return it }
                     }
                 }
             }
@@ -153,7 +159,7 @@ object OpenCodeChecker {
         for (path in osSpecificInstallLocations) {
             val candidate = File(path)
             if (isCandidateFile(candidate)) {
-                validateCandidate(candidate.absolutePath)?.let { return it }
+                validateCandidate(candidate.absolutePath, environmentVariables)?.let { return it }
             }
         }
 
@@ -172,22 +178,22 @@ object OpenCodeChecker {
         if (!candidate.exists() || !candidate.isFile) {
             return false
         }
-        return if (SystemInfo.isWindows) {
+        return if (OpenCodeProcessEnvironment.developmentLauncherPath() != null) {
+            candidate.canRead()
+        } else if (SystemInfo.isWindows) {
             true
         } else {
             candidate.canExecute()
         }
     }
 
-    private fun validateCandidate(path: String): OpenCodeInfo? {
-        val version = getVersion(path) ?: return null
-        val helpOutput = getHelpOutput(path) ?: return null
-        if (!hasRequiredHelpCommands(helpOutput, path)) return null
+    private fun validateCandidate(path: String, environmentVariables: Map<String, String>): OpenCodeInfo? {
+        val version = getVersion(path, environmentVariables) ?: return null
         return OpenCodeInfo(path, version)
     }
 
-    private fun getVersion(path: String): String? {
-        val result = runCommand(path, "--version") ?: return null
+    private fun getVersion(path: String, environmentVariables: Map<String, String>): String? {
+        val result = runCommand(path, "--version", environmentVariables) ?: return null
 
         if (result.timedOut) {
             log.warn("OpenCode --version timed out for: $path")
@@ -206,43 +212,24 @@ object OpenCodeChecker {
             return null
         }
 
-        val startsWithSemVer = Regex("^\\d+\\.\\d+\\.\\d+.*").matches(output)
-        if (!startsWithSemVer) {
-            log.warn("OpenCode --version output did not start with semantic version for: $path. Output: '$output'")
+        val version = parseVersion(output)
+        if (version == null) {
+            log.warn("Expected OpenCode V2 version output for: $path. Output: '$output'")
             return null
         }
 
-        return output
+        return version
     }
 
-    private fun getHelpOutput(path: String): String? {
-        val result = runCommand(path, "--help") ?: return null
+    internal fun parseVersion(output: String): String? =
+        Regex("^opencode v(2\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?)$")
+            .matchEntire(output.trim())?.groupValues?.get(1)
 
-        if (result.timedOut) {
-            log.warn("OpenCode --help timed out for: $path")
-            return null
-        }
-
-        val exitCode = result.exitCode
-        if (exitCode != 0) {
-            log.warn("OpenCode --help exited with code $exitCode for: $path")
-            return null
-        }
-
-        val output = result.output
-        if (output.isBlank()) {
-            log.warn("OpenCode --help returned empty output for: $path")
-            return null
-        }
-
-        return output
-    }
-
-    private fun runCommand(path: String, arg: String): CommandResult? {
+    private fun runCommand(path: String, arg: String, environmentVariables: Map<String, String>): CommandResult? {
         return try {
-            val process = ProcessBuilder(path, arg)
+            val process = ProcessBuilder(OpenCodeProcessEnvironment.command(path, arg))
                 .redirectErrorStream(true)
-                .apply { OpenCodeProcessEnvironment.configure(this, path) }
+                .apply { OpenCodeProcessEnvironment.configure(this, path, environmentVariables) }
                 .start()
 
             var output = ""
@@ -271,19 +258,4 @@ object OpenCodeChecker {
         }
     }
 
-    private fun hasRequiredHelpCommands(helpOutput: String, path: String): Boolean {
-        val normalizedOutput = helpOutput.lowercase()
-        val missingCommands = requiredHelpCommands.filterNot { normalizedOutput.contains(it) }
-        if (missingCommands.isNotEmpty()) {
-            log.warn(
-                "OpenCode --help output missing required commands for: $path. Missing: ${
-                    missingCommands.joinToString(
-                        ", "
-                    )
-                }"
-            )
-            return false
-        }
-        return true
-    }
 }

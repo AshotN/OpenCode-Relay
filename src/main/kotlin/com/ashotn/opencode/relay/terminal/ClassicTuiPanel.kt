@@ -3,9 +3,7 @@ package com.ashotn.opencode.relay.terminal
 import com.ashotn.opencode.relay.OpenCodePlugin
 import com.ashotn.opencode.relay.OpenCodeProcessEnvironment
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
-import com.ashotn.opencode.relay.settings.OpenCodeServerAuth
 import com.ashotn.opencode.relay.settings.processEnvironmentVariables
-import com.ashotn.opencode.relay.util.serverUrl
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
@@ -40,7 +38,7 @@ import javax.swing.ImageIcon
 import javax.swing.JPanel
 
 /**
- * Hosts an embedded classic terminal running `opencode attach <server-url>`.
+ * Hosts the regular OpenCode client; OpenCode owns its shared background server.
  *
  * Backed by [LocalTerminalDirectRunner] with a [ShellStartupOptions.shellCommand] override.
  * The terminal is started lazily on the first call to [startIfNeeded] and lives for as long
@@ -58,6 +56,7 @@ class ClassicTuiPanel(
     private var terminalWidget: TerminalWidget? = null
     private var terminalPanel: JBTerminalPanel? = null
     private var hyperlinkMouseGuard: Disposable? = null
+    private var terminated = false
 
     init {
         Disposer.register(parentDisposable, this)
@@ -89,21 +88,13 @@ class ClassicTuiPanel(
 
             val workingDir = project.basePath ?: System.getProperty("user.home")
             val environmentVariables = OpenCodeSettings.getInstance(project)
-                .processEnvironmentVariables(OpenCodeServerAuth.getInstance(project).connectionEnvironmentVariables())
-            val command = OpenCodeProcessEnvironment.terminalCommand(
-                listOf(
-                    executablePath,
-                    "attach",
-                    serverUrl(OpenCodeSettings.getInstance(project).serverPort),
-                ),
-                environmentVariables,
-            )
+                .processEnvironmentVariables()
+            val command = OpenCodeProcessEnvironment.tuiCommand(executablePath, workingDir, environmentVariables)
 
             val runner = ClipboardAwareTerminalRunner(project)
             val startupOptions = ShellStartupOptions.Builder()
                 .workingDirectory(workingDir)
                 .shellCommand(command)
-                .envVariables(environmentVariables)
                 .build()
 
             val widget = runner.startShellTerminalWidget(this, startupOptions, true)
@@ -123,11 +114,7 @@ class ClassicTuiPanel(
                 ApplicationManager.getApplication().invokeLater {
                     logger.debug("Classic terminal process terminated")
                     if (terminalWidget === widget) {
-                        uninstallEmbeddedTerminalIntegrations()
-                        terminalWidget = null
-                        remove(widget.component)
-                        revalidate()
-                        repaint()
+                        terminated = true
                         onTerminated?.invoke()
                     }
                 }
@@ -151,7 +138,7 @@ class ClassicTuiPanel(
         terminalWidget?.preferredFocusableComponent?.requestFocusInWindow()
     }
 
-    override val isStarted: Boolean get() = terminalWidget != null
+    override val isStarted: Boolean get() = terminalWidget != null && !terminated
 
     override fun stop() = tearDown()
 
@@ -159,6 +146,7 @@ class ClassicTuiPanel(
         val widget = terminalWidget ?: return
         uninstallEmbeddedTerminalIntegrations()
         terminalWidget = null
+        terminated = false
         remove(widget.component)
         revalidate()
         repaint()
@@ -166,7 +154,13 @@ class ClassicTuiPanel(
             ?: widget.ttyConnectorAccessor.ttyConnector
                 ?.let { ShellTerminalWidget.getProcessTtyConnector(it)?.process }
         val handle = process?.let { ProcessHandle.of(it.pid()).orElse(null) }
-        killProcessTree(handle)
+        if (handle != null) {
+            try {
+                handle.destroy()
+            } catch (e: Exception) {
+                logger.debug("Failed to terminate TUI PID ${handle.pid()}", e)
+            }
+        }
         Disposer.dispose(widget)
     }
 
