@@ -3,13 +3,36 @@ package com.ashotn.opencode.relay
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.EnvironmentUtil
 import java.io.File
+import java.nio.file.Path
 
 internal object OpenCodeProcessEnvironment {
 
     //TODO: Remove later
     const val DEVELOPMENT_LAUNCHER_PROPERTY = "opencode.relay.devLauncher"
+    const val DEVELOPMENT_SERVICE_REGISTRATION_PROPERTY = "opencode.relay.devServiceRegistration"
 
     fun developmentLauncherPath(): String? = System.getProperty(DEVELOPMENT_LAUNCHER_PROPERTY)
+
+    fun serviceRegistrationFile(environmentVariables: Map<String, String>): Path {
+        val environment = System.getenv().toMutableMap()
+        applyEnvironmentVariables(environment, environmentVariables)
+        // TODO: Remove this temporary sandbox override when retiring the forced private V2 launcher.
+        if (developmentLauncherPath() != null) {
+            val path = System.getProperty(DEVELOPMENT_SERVICE_REGISTRATION_PROPERTY)
+            require(!path.isNullOrBlank()) { "Private V2 service registration must be configured" }
+            val home = environment["HOME"]
+            require(!home.isNullOrBlank() && Path.of(home).isAbsolute) { "Private V2 launcher HOME must be absolute" }
+            return Path.of(home).resolve(path)
+        }
+
+        val home = environment[if (SystemInfo.isWindows) "USERPROFILE" else "HOME"]
+            ?.takeIf { it.isNotEmpty() } ?: System.getProperty("user.home")
+        val stateHome = environment["XDG_STATE_HOME"]?.takeIf { it.isNotEmpty() }
+            ?: "$home/.local/state"
+        return Path.of(stateHome, "opencode", "service.json").also {
+            require(it.isAbsolute) { "Native service state root must be absolute" }
+        }
+    }
 
     fun command(executablePath: String, vararg arguments: String): List<String> =
         if (developmentLauncherPath() != null) {
