@@ -2,7 +2,15 @@ package com.ashotn.opencode.relay.api
 
 import com.ashotn.opencode.relay.api.transport.ApiEndpoint
 import com.ashotn.opencode.relay.api.transport.HttpMethod
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 internal object Endpoints {
     fun info(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/info")
+
+    // shortcut: latest 50 sessions only; add pagination when older sessions are needed.
+    fun sessions(directory: String): ApiEndpoint = ApiEndpoint(
+        HttpMethod.GET,
+        "/api/session?directory=${URLEncoder.encode(directory, StandardCharsets.UTF_8)}&limit=50&order=desc",
+    )
 }

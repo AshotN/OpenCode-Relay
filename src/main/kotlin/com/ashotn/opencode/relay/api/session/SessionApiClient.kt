@@ -1,5 +1,7 @@
 package com.ashotn.opencode.relay.api.session
 
+import com.ashotn.opencode.relay.api.Endpoints
+import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.OpenCodeHttpTransport
@@ -34,6 +36,27 @@ class SessionApiClient(
         val role: String?,
         val files: List<String>,
     )
+
+    fun listSessions(connection: OpenCodeConnection): ApiResult<List<SessionListItem>> {
+        val endpoint = Endpoints.sessions(connection.directory)
+        val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
+        return transport.mapJsonObjectResponse(response) { page ->
+            try {
+                val data = page.getAsJsonArray("data") ?: error("Missing session data")
+                val sessions = data.map { element ->
+                    val item = element.asJsonObject
+                    val id = item.getStringOrNull("id")?.takeIf { it.isNotBlank() } ?: error("Missing session id")
+                    val directory = item.getObjectOrNull("location")?.getStringOrNull("directory")
+                        ?: error("Missing session directory")
+                    require(directory == connection.directory) { "Session belongs to another directory" }
+                    SessionListItem(id, item.getStringOrNull("title"), directory)
+                }
+                ApiResult.Success(sessions)
+            } catch (_: RuntimeException) {
+                ApiResult.Failure(ApiError.ParseError("Invalid session list or mismatched directory"))
+            }
+        }.withParseContext(endpoint)
+    }
 
     fun createSession(port: Int): ApiResult<CreatedSession> {
         val endpoint = SessionEndpoints.create()
