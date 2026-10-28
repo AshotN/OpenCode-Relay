@@ -81,6 +81,8 @@ internal class SessionsPanel(
     private enum class Mutation(val verb: String) { CREATE("create"), RENAME("rename"), DELETE("delete") }
 
     private var mutation: Mutation? = null
+    var onSelectionChanged: (SessionListItem?) -> Unit = {}
+    private var replacingRows = false
     val selectedSession: SessionListItem? get() = sessions.selectedValue
     val isBusy: Boolean get() = requestJob?.isActive == true
     val isCreating: Boolean get() = isBusy && mutation == Mutation.CREATE
@@ -121,7 +123,10 @@ internal class SessionsPanel(
                 targetComponent = sessions
             }
         sessions.addListSelectionListener {
-            if (!it.valueIsAdjusting) toolbar.updateActionsAsync()
+            if (!it.valueIsAdjusting) {
+                toolbar.updateActionsAsync()
+                if (!replacingRows) onSelectionChanged(selectedSession)
+            }
         }
         ListUiUtil.Selection.installSelectionOnRightClick(sessions)
         PopupHandler.installPopupMenu(
@@ -255,9 +260,15 @@ internal class SessionsPanel(
         when (result) {
             is ApiResult.Success -> {
                 val selectedId = sessions.selectedValue?.id
-                model.clear()
-                model.addAll(result.value)
-                sessions.selectedIndex = result.value.indexOfFirst { it.id == selectedId }
+                replacingRows = true
+                try {
+                    model.clear()
+                    model.addAll(result.value)
+                    sessions.selectedIndex = result.value.indexOfFirst { it.id == selectedId }
+                } finally {
+                    replacingRows = false
+                }
+                onSelectionChanged(selectedSession)
             }
 
             is ApiResult.Failure -> {

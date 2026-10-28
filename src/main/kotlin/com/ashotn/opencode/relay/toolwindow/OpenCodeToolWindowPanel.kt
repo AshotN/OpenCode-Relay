@@ -18,8 +18,6 @@ import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.ui.JBColor
-import com.intellij.ui.components.JBList
-import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import java.awt.BorderLayout
 import java.awt.Graphics
@@ -67,7 +65,8 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     private var disposed = false
     private val terminalContent = JPanel(BorderLayout())
     private val sessionsPanel = SessionsPanel(project)
-    private val reviewPanel = createReviewPlaceholder()
+    private val filesPanel = SessionFilesPanel(project)
+    private val reviewPanel = createReviewPanel()
 
     // Split pane that stacks content (top) and TUI (bottom).
     private val splitPane = JSplitPane(JSplitPane.VERTICAL_SPLIT, reviewPanel, terminalContent).apply {
@@ -86,6 +85,8 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         add(splitPane, BorderLayout.CENTER)
         Disposer.register(plugin, this)
         Disposer.register(this, sessionsPanel)
+        Disposer.register(this, filesPanel)
+        sessionsPanel.onSelectionChanged = filesPanel::selectSession
         project.messageBus.connect(this).subscribe(
             OpenCodeInfoChangedListener.TOPIC,
             OpenCodeInfoChangedListener { restartTerminal() },
@@ -96,6 +97,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
                 swapTuiPanelIfEngineChanged()
                 if (!old.inlineTerminalEnabled && new.inlineTerminalEnabled) clientExited = false
                 if (old.serverEnvironmentVariables != new.serverEnvironmentVariables) {
+                    filesPanel.selectSession(null)
                     sessionsPanel.reset()
                     tuiPanel.stop()
                     clientExited = false
@@ -233,22 +235,9 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         repaint()
     }
 
-    private fun createReviewPlaceholder(): JSplitPane {
-        val filesPanel = JPanel(BorderLayout()).apply {
-            add(JLabel("Files").apply {
-                border = JBUI.Borders.empty(4, 8)
-                isEnabled = false
-            }, BorderLayout.NORTH)
-            val list = JBList<String>().apply {
-                isEnabled = false
-                emptyText.text = "Awaiting V2 support"
-                visibleRowCount = 3
-            }
-            add(JBScrollPane(list), BorderLayout.CENTER)
-            minimumSize = JBUI.size(60, 60)
-        }
+    private fun createReviewPanel(): JSplitPane {
         return JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sessionsPanel, filesPanel).apply {
-            resizeWeight = 0.85
+            resizeWeight = 0.5
             isContinuousLayout = true
             dividerSize = JBUI.scale(2)
             applyThemedDivider(this)
