@@ -176,7 +176,7 @@ class PendingFilesPanel(private val project: Project, parentDisposable: Disposab
         val sessionActionsGroup = DefaultActionGroup().apply {
             add(
                 ActionManager.getInstance().getAction(NewSessionAction::class.java.name)
-                    ?: NewSessionAction(project)
+                    ?: NewSessionAction()
             )
             add(
                 ActionManager.getInstance()

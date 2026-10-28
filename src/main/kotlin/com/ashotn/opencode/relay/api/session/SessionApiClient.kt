@@ -60,6 +60,24 @@ class SessionApiClient(
         }.withParseContext(endpoint)
     }
 
+    fun createSession(connection: OpenCodeConnection): ApiResult<SessionListItem> {
+        val endpoint = Endpoints.createSession()
+        val payload = JsonObject().apply {
+            add("location", JsonObject().apply { addProperty("directory", connection.directory) })
+        }
+        val response = transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, payload.toString())
+        return transport.mapJsonObjectResponse(response) { envelope ->
+            val session = envelope.getObjectOrNull("data")
+            val id = session?.getStringOrNull("id")
+            val directory = session?.getObjectOrNull("location")?.getStringOrNull("directory")
+            if (id.isNullOrBlank() || directory != connection.directory) {
+                ApiResult.Failure(ApiError.ParseError("Invalid created session or mismatched directory"))
+            } else {
+                ApiResult.Success(SessionListItem(id, session.getStringOrNull("title"), directory))
+            }
+        }.withParseContext(endpoint)
+    }
+
     fun renameSession(connection: OpenCodeConnection, sessionId: String, title: String): ApiResult<Unit> {
         val endpoint = Endpoints.renameSession(sessionId)
         val payload = JsonObject().apply { addProperty("title", title) }

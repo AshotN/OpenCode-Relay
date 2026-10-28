@@ -36,6 +36,19 @@ class OpenCodeHttpTransport(
         return send(request)
     }
 
+    fun post(uri: URI, authorizationHeader: String?, payload: String): ApiResult<String?> {
+        val request = HttpRequest.newBuilder(uri)
+            .POST(HttpRequest.BodyPublishers.ofString(payload, Charsets.UTF_8))
+            .header("Accept", APPLICATION_JSON)
+            .header("Content-Type", APPLICATION_JSON)
+            .apply {
+                authorizationHeader?.let { header("Authorization", it) }
+                timeout(Duration.ofMillis(defaultReadTimeoutMs.toLong()))
+            }
+            .build()
+        return send(request)
+    }
+
     fun patch(
         uri: URI,
         authorizationHeader: String?,

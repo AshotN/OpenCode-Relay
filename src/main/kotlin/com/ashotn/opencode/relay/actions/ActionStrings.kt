@@ -26,9 +26,9 @@ enum class ActionStrings(
     ),
     NEW_SESSION(
         text = "New Session",
-        disabledText = "New Session (OpenCode must be running)",
-        description = "Create a new OpenCode session and switch the TUI to it",
-        disabledDescription = "OpenCode must be running to create a new session",
+        disabledText = "New Session",
+        description = "Create a new session",
+        disabledDescription = "Create a new session",
     ),
     CLEAR_SELECTED_SESSION(
         text = "Clear Selection",

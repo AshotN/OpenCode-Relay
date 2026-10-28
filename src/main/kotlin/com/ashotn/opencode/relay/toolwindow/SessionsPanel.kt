@@ -1,9 +1,9 @@
 package com.ashotn.opencode.relay.toolwindow
 
-import com.ashotn.opencode.relay.actions.ActionStrings
 import com.ashotn.opencode.relay.actions.AutoRenameSessionAction
 import com.ashotn.opencode.relay.actions.ClearSelectedSessionAction
 import com.ashotn.opencode.relay.actions.DeleteSessionAction
+import com.ashotn.opencode.relay.actions.NewSessionAction
 import com.ashotn.opencode.relay.actions.RenameSessionAction
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
@@ -47,7 +47,6 @@ import java.awt.BorderLayout
 import java.awt.Component
 import javax.swing.DefaultListCellRenderer
 import javax.swing.DefaultListModel
-import javax.swing.Icon
 import javax.swing.JList
 import javax.swing.JPanel
 import javax.swing.ListSelectionModel
@@ -78,10 +77,11 @@ internal class SessionsPanel(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private var requestJob: Job? = null
-    private enum class Mutation { RENAME, DELETE }
+    private enum class Mutation { CREATE, RENAME, DELETE }
     private var mutation: Mutation? = null
     val selectedSession: SessionListItem? get() = sessions.selectedValue
     val isBusy: Boolean get() = requestJob?.isActive == true
+    val isCreating: Boolean get() = isBusy && mutation == Mutation.CREATE
     val isRenaming: Boolean get() = isBusy && mutation == Mutation.RENAME
     val isDeleting: Boolean get() = isBusy && mutation == Mutation.DELETE
 
@@ -98,6 +98,8 @@ internal class SessionsPanel(
     private val toolbar: ActionToolbar
 
     init {
+        val newSession = ActionManager.getInstance().getAction(NewSessionAction::class.java.name)
+        newSession.registerCustomShortcutSet(this, this)
         val clearSelection = ActionManager.getInstance().getAction(ClearSelectedSessionAction::class.java.name)
         clearSelection.registerCustomShortcutSet(this, this)
         val renameSession = ActionManager.getInstance().getAction(RenameSessionAction::class.java.name)
@@ -106,7 +108,7 @@ internal class SessionsPanel(
         deleteSession.registerCustomShortcutSet(this, this)
         val autoRename = ActionManager.getInstance().getAction(AutoRenameSessionAction::class.java.name)
         val actions = DefaultActionGroup().apply {
-            add(unavailableAction(ActionStrings.NEW_SESSION, AllIcons.General.Add))
+            add(newSession)
             add(clearSelection)
             add(renameSession)
             add(deleteSession)
@@ -144,16 +146,6 @@ internal class SessionsPanel(
         sink[RenameSessionAction.SESSIONS_PANEL] = this
     }
 
-    private fun unavailableAction(strings: ActionStrings, icon: Icon) =
-        object : DumbAwareAction(strings.text, "Awaiting V2 support", icon) {
-            override fun getActionUpdateThread() = ActionUpdateThread.BGT
-            override fun update(e: AnActionEvent) {
-                e.presentation.isEnabled = false
-            }
-
-            override fun actionPerformed(e: AnActionEvent) = Unit
-        }
-
     fun setAreaVisible(visible: Boolean) {
         if (visible && !initialLoadAttempted) refresh()
     }
@@ -190,6 +182,53 @@ internal class SessionsPanel(
         if (project.isDisposed) return
         showSessions(result)
         toolbar.updateActionsAsync()
+    }
+
+    fun createSession() {
+        if (project.isDisposed || isBusy || !scope.isActive) return
+        mutation = Mutation.CREATE
+        requestJob = scope.launch {
+            toolbar.updateActionsAsync()
+            try {
+                val result = try {
+                    runInterruptible(Dispatchers.IO) {
+                        readConnection().flatMap { connection ->
+                            connection?.let(api::createSession)
+                                ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ApiResult.Failure(ApiError.NetworkError("Unable to create session"))
+                }
+                if (project.isDisposed) return@launch
+                when (result) {
+                    is ApiResult.Success -> {
+                        model.add(0, result.value)
+                        sessions.selectedIndex = 0
+                        project.showNotification(
+                            "New session created",
+                            "Created ${result.value.id}. Selected in Sessions only; the TUI has not switched. " +
+                                    "In the native TUI, use Open session or project (default Ctrl+O) and paste this ID.",
+                            NotificationType.INFORMATION,
+                        )
+                        loadSessions()
+                    }
+
+                    is ApiResult.Failure -> {
+                        val message = when (val error = result.error) {
+                            is ApiError.HttpError -> "Failed to create session (HTTP ${error.statusCode})."
+                            is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
+                            is ApiError.ParseError -> "Failed to create session: invalid native response."
+                        }
+                        project.showNotification("Failed to create session", message, NotificationType.ERROR)
+                    }
+                }
+            } finally {
+                toolbar.updateActionsAsync()
+            }
+        }
     }
 
     fun renameSession(session: SessionListItem, newTitle: String) {

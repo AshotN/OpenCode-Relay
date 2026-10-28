@@ -34,6 +34,12 @@
 
     <actions>
         <action
+                id="com.ashotn.opencode.relay.actions.NewSessionAction"
+                class="com.ashotn.opencode.relay.actions.NewSessionAction">
+            <keyboard-shortcut keymap="$default" first-keystroke="shift F12"/>
+        </action>
+
+        <action
                 id="com.ashotn.opencode.relay.actions.DeleteSessionAction"
                 class="com.ashotn.opencode.relay.actions.DeleteSessionAction"
                 use-shortcut-of="$Delete"/>
