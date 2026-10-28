@@ -34,6 +34,11 @@
 
     <actions>
         <action
+                id="com.ashotn.opencode.relay.actions.RenameSessionAction"
+                class="com.ashotn.opencode.relay.actions.RenameSessionAction"
+                use-shortcut-of="RenameElement"/>
+
+        <action
                 id="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction"
                 class="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction">
             <keyboard-shortcut keymap="$default" first-keystroke="ESCAPE"/>

@@ -15,8 +15,6 @@ class OpenCodeHttpTransport(
     private val defaultReadTimeoutMs: Int = 5_000,
     authorizationHeaderProvider: () -> String? = { null },
 ) {
-    data class Timeouts(val readTimeoutMs: Int)
-
     private val httpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofMillis(defaultConnectTimeoutMs.toLong()))
         .version(HttpClient.Version.HTTP_1_1)
@@ -25,19 +23,39 @@ class OpenCodeHttpTransport(
     fun get(
         uri: URI,
         authorizationHeader: String?,
-        timeouts: Timeouts? = null,
     ): ApiResult<String?> {
-        val resolvedTimeouts = timeouts ?: Timeouts(defaultReadTimeoutMs)
         val request = HttpRequest.newBuilder(uri)
             .GET()
             .apply {
                 header("Accept", APPLICATION_JSON)
                 authorizationHeader?.let { header("Authorization", it) }
-                timeout(Duration.ofMillis(resolvedTimeouts.readTimeoutMs.toLong()))
+                timeout(Duration.ofMillis(defaultReadTimeoutMs.toLong()))
             }
             .build()
 
-        return try {
+        return send(request)
+    }
+
+    fun patch(
+        uri: URI,
+        authorizationHeader: String?,
+        payload: String,
+        timeout: Duration? = null,
+    ): ApiResult<String?> {
+        val request = HttpRequest.newBuilder(uri)
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(payload, Charsets.UTF_8))
+            .header("Accept", APPLICATION_JSON)
+            .header("Content-Type", APPLICATION_JSON)
+            .apply {
+                authorizationHeader?.let { header("Authorization", it) }
+                timeout(timeout ?: Duration.ofMillis(defaultReadTimeoutMs.toLong()))
+            }
+            .build()
+        return send(request)
+    }
+
+    private fun send(request: HttpRequest): ApiResult<String?> =
+        try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))
             val statusCode = response.statusCode()
             val body = response.body().takeIf { it.isNotEmpty() }
@@ -51,13 +69,11 @@ class OpenCodeHttpTransport(
         } catch (e: java.io.IOException) {
             ApiResult.Failure(ApiError.NetworkError(e.message ?: "Network I/O error", e))
         }
-    }
 
     // shortcut: V1 signatures/auth parameter are compile-only stubs; remove as retained clients are ported.
     fun get(
         port: Int,
         path: String,
-        timeouts: Timeouts? = null,
         accept: String = APPLICATION_JSON,
     ): ApiResult<String?> = V1_DISCONNECTED
 
@@ -65,7 +81,6 @@ class OpenCodeHttpTransport(
         port: Int,
         path: String,
         payload: String,
-        timeouts: Timeouts? = null,
         accept: String = APPLICATION_JSON,
     ): ApiResult<String?> = V1_DISCONNECTED
 
@@ -73,14 +88,12 @@ class OpenCodeHttpTransport(
         port: Int,
         path: String,
         payload: String,
-        timeouts: Timeouts? = null,
         accept: String = APPLICATION_JSON,
     ): ApiResult<String?> = V1_DISCONNECTED
 
     fun delete(
         port: Int,
         path: String,
-        timeouts: Timeouts? = null,
         accept: String = APPLICATION_JSON,
     ): ApiResult<String?> = V1_DISCONNECTED
 

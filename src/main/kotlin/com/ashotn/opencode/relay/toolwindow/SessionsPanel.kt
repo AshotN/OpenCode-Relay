@@ -2,6 +2,7 @@ package com.ashotn.opencode.relay.toolwindow
 
 import com.ashotn.opencode.relay.actions.ActionStrings
 import com.ashotn.opencode.relay.actions.ClearSelectedSessionAction
+import com.ashotn.opencode.relay.actions.RenameSessionAction
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
@@ -14,6 +15,8 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionToolbar
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataSink
@@ -22,10 +25,12 @@ import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.ListUiUtil
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,7 +66,7 @@ internal class SessionsPanel(
                 super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus)
                 putClientProperty("html.disable", true)
                 val session = value as? SessionListItem
-                text = session?.title?.takeIf { it.isNotBlank() } ?: session?.id.orEmpty()
+                text = session?.displayTitle.orEmpty()
                 toolTipText = session?.id
                 font = font.deriveFont(java.awt.Font.BOLD)
                 border = JBUI.Borders.empty(4, 8)
@@ -71,36 +76,45 @@ internal class SessionsPanel(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private var refreshJob: Job? = null
+    private var renameJob: Job? = null
+    val selectedSession: SessionListItem? get() = sessions.selectedValue
+    val isRenaming: Boolean get() = renameJob?.isActive == true
+    val isBusy: Boolean get() = refreshJob?.isActive == true || isRenaming
+
     private val refreshAction = object : DumbAwareAction("Refresh", "Refresh sessions", AllIcons.Actions.Refresh) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
         override fun update(e: AnActionEvent) {
-            e.presentation.isEnabled = refreshJob?.isActive != true && scope.isActive && !project.isDisposed
+            e.presentation.isEnabled = !isBusy && scope.isActive
         }
 
         override fun actionPerformed(e: AnActionEvent) = refresh()
     }
     private val api = SessionApiClient()
-    private var directory = project.basePath
-    private var attempted = false
-    private var areaVisible = false
+    private var initialLoadAttempted = false
+    private val toolbar: ActionToolbar
 
     init {
-        val clearSelection = checkNotNull(ActionManager.getInstance().getAction(ClearSelectedSessionAction::class.java.name))
+        val clearSelection = ActionManager.getInstance().getAction(ClearSelectedSessionAction::class.java.name)
         clearSelection.registerCustomShortcutSet(this, this)
+        val renameSession = ActionManager.getInstance().getAction(RenameSessionAction::class.java.name)
+        renameSession.registerCustomShortcutSet(this, this)
+        val deleteSession = unavailableAction(ActionStrings.DELETE_SESSION, AllIcons.Actions.GC)
         val actions = DefaultActionGroup().apply {
             add(unavailableAction(ActionStrings.NEW_SESSION, AllIcons.General.Add))
             add(clearSelection)
-            add(unavailableAction(ActionStrings.RENAME_SESSION, AllIcons.Actions.InlayRenameInNoCodeFiles))
-            add(unavailableAction(ActionStrings.DELETE_SESSION, AllIcons.Actions.GC))
+            add(renameSession)
+            add(deleteSession)
             add(refreshAction)
         }
-        val toolbar =
+        toolbar =
             ActionManager.getInstance().createActionToolbar("OpenCode.SessionListHeader", actions, true).apply {
                 targetComponent = sessions
             }
         sessions.addListSelectionListener {
             if (!it.valueIsAdjusting) toolbar.updateActionsAsync()
         }
+        ListUiUtil.Selection.installSelectionOnRightClick(sessions)
+        PopupHandler.installPopupMenu(sessions, DefaultActionGroup(renameSession, deleteSession), ActionPlaces.POPUP)
         border = JBUI.Borders.emptyRight(4)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
@@ -117,6 +131,7 @@ internal class SessionsPanel(
 
     override fun uiDataSnapshot(sink: DataSink) {
         sink[ClearSelectedSessionAction.SESSION_LIST] = sessions
+        sink[RenameSessionAction.SESSIONS_PANEL] = this
     }
 
     private fun unavailableAction(strings: ActionStrings, icon: Icon) =
@@ -130,43 +145,77 @@ internal class SessionsPanel(
         }
 
     fun setAreaVisible(visible: Boolean) {
-        areaVisible = visible
-        if (visible && !attempted) refresh()
+        if (visible && !initialLoadAttempted) refresh()
     }
 
     fun reset() {
         refreshJob?.cancel()
-        attempted = false
-        directory = project.basePath
+        renameJob?.cancel()
+        initialLoadAttempted = false
         model.clear()
     }
 
     private fun refresh() {
-        if (!scope.isActive || project.isDisposed || refreshJob?.isActive == true) return
-        val requestDirectory = project.basePath
-        if (directory != requestDirectory) reset()
-        attempted = true
-        refreshJob = scope.launch {
-            val result = try {
-                runInterruptible(Dispatchers.IO) {
-                    readConnection().flatMap { connection ->
-                        connection?.let(api::listSessions)
-                            ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+        if (!scope.isActive || project.isDisposed || isBusy) return
+        initialLoadAttempted = true
+        refreshJob = scope.launch { loadSessions() }
+        toolbar.updateActionsAsync()
+    }
+
+    private suspend fun loadSessions() {
+        val result = try {
+            runInterruptible(Dispatchers.IO) {
+                readConnection().flatMap { connection ->
+                    connection?.let(api::listSessions)
+                        ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ApiResult.Failure(ApiError.NetworkError("Unable to read project sessions"))
+        }
+        if (project.isDisposed) return
+        showSessions(result)
+        toolbar.updateActionsAsync()
+    }
+
+    fun renameSession(session: SessionListItem, newTitle: String) {
+        if (project.isDisposed) return
+        // A modal dialog can outlive a refresh or ENV reset; only rename its original row.
+        if (isBusy || selectedSession !== session) return
+        renameJob = scope.launch {
+            try {
+                val result = try {
+                    runInterruptible(Dispatchers.IO) {
+                        readConnection().flatMap { connection ->
+                            connection?.let { api.renameSession(it, session.id, newTitle) }
+                                ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ApiResult.Failure(ApiError.NetworkError("Unable to rename session"))
+                }
+                if (project.isDisposed) return@launch
+                when (result) {
+                    is ApiResult.Success -> loadSessions()
+
+                    is ApiResult.Failure -> {
+                        val message = when (val error = result.error) {
+                            is ApiError.HttpError -> "Failed to rename session (HTTP ${error.statusCode})."
+                            is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
+                            is ApiError.ParseError -> "Failed to rename session: invalid native response."
+                        }
+                        project.showNotification("Failed to rename session", message, NotificationType.ERROR)
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                ApiResult.Failure(ApiError.NetworkError("Unable to read project sessions"))
+            } finally {
+                toolbar.updateActionsAsync()
             }
-            if (project.isDisposed) return@launch
-            if (requestDirectory != project.basePath) {
-                reset()
-                setAreaVisible(areaVisible)
-                return@launch
-            }
-            showSessions(result)
         }
+        toolbar.updateActionsAsync()
     }
 
     private fun showSessions(result: ApiResult<List<SessionListItem>>) {
@@ -195,5 +244,6 @@ internal class SessionsPanel(
 
     override fun dispose() {
         scope.cancel()
+        sessions.clearSelection()
     }
 }

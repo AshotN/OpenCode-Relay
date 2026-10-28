@@ -170,9 +170,7 @@ class PendingFilesPanel(private val project: Project, parentDisposable: Disposab
 
         border = MatteBorder(1, 0, 0, 0, JBColor.border())
 
-        val renameSessionAction = RenameSessionAction(project) {
-            sessionList.selectedValue?.let { it.sessionId to it.title }
-        }
+        val renameSessionAction = ActionManager.getInstance().getAction(RenameSessionAction::class.java.name)
         val deleteSessionAction = DeleteSessionAction(project) {
             sessionList.selectedValue?.sessionId
         }
@@ -355,7 +353,7 @@ class PendingFilesPanel(private val project: Project, parentDisposable: Disposab
         jumpToSourceAction.registerCustomShortcutSet(CommonShortcuts.getEditSource(), fileList)
         // Delete/Rename on the session list.
         deleteSessionAction.registerCustomShortcutSet(CommonShortcuts.getDelete(), sessionList)
-        renameSessionAction.registerCustomShortcutSet(CommonShortcuts.getRename(), sessionList)
+        renameSessionAction.registerCustomShortcutSet(this, this)
 
         Disposer.register(parentDisposable, this)
 

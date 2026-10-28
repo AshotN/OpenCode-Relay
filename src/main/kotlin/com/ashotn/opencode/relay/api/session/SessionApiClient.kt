@@ -5,6 +5,7 @@ import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.OpenCodeHttpTransport
+import com.ashotn.opencode.relay.api.transport.map
 import com.ashotn.opencode.relay.api.transport.mapJsonArrayResponse
 import com.ashotn.opencode.relay.api.transport.mapJsonObjectResponse
 import com.ashotn.opencode.relay.api.transport.parseBooleanResponse
@@ -18,6 +19,7 @@ import com.ashotn.opencode.relay.util.pathsEqual
 import com.ashotn.opencode.relay.util.toAbsolutePath
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import java.time.Duration
 
 class SessionApiClient(
     private val transport: OpenCodeHttpTransport = OpenCodeHttpTransport(),
@@ -56,6 +58,17 @@ class SessionApiClient(
                 ApiResult.Failure(ApiError.ParseError("Invalid session list or mismatched directory"))
             }
         }.withParseContext(endpoint)
+    }
+
+    fun renameSession(connection: OpenCodeConnection, sessionId: String, title: String): ApiResult<Unit> {
+        val endpoint = Endpoints.renameSession(sessionId)
+        val payload = JsonObject().apply { addProperty("title", title) }
+        return transport.patch(
+            connection.url.resolve(endpoint.path), connection.authorizationHeader, payload.toString(),
+            // Empty titles request model-based generation, which native awaits before returning.
+            timeout = if (title.isEmpty()) Duration.ofSeconds(60) else null,
+        )
+            .map { }
     }
 
     fun createSession(port: Int): ApiResult<CreatedSession> {
