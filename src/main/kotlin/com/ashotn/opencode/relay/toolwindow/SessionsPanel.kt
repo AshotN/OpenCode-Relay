@@ -77,7 +77,9 @@ internal class SessionsPanel(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private var requestJob: Job? = null
-    private enum class Mutation { CREATE, RENAME, DELETE }
+
+    private enum class Mutation(val verb: String) { CREATE("create"), RENAME("rename"), DELETE("delete") }
+
     private var mutation: Mutation? = null
     val selectedSession: SessionListItem? get() = sessions.selectedValue
     val isBusy: Boolean get() = requestJob?.isActive == true
@@ -167,141 +169,80 @@ internal class SessionsPanel(
     }
 
     private suspend fun loadSessions() {
-        val result = try {
-            runInterruptible(Dispatchers.IO) {
-                readConnection().flatMap { connection ->
-                    connection?.let(api::listSessions)
-                        ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            ApiResult.Failure(ApiError.NetworkError("Unable to read project sessions"))
-        }
+        val result = executeApiRequest("Unable to read project sessions", api::listSessions)
         if (project.isDisposed) return
         showSessions(result)
         toolbar.updateActionsAsync()
     }
 
     fun createSession() {
-        if (project.isDisposed || isBusy || !scope.isActive) return
-        mutation = Mutation.CREATE
-        requestJob = scope.launch {
-            toolbar.updateActionsAsync()
-            try {
-                val result = try {
-                    runInterruptible(Dispatchers.IO) {
-                        readConnection().flatMap { connection ->
-                            connection?.let(api::createSession)
-                                ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    ApiResult.Failure(ApiError.NetworkError("Unable to create session"))
-                }
-                if (project.isDisposed) return@launch
-                when (result) {
-                    is ApiResult.Success -> {
-                        model.add(0, result.value)
-                        sessions.selectedIndex = 0
-                        project.showNotification(
-                            "New session created",
-                            "Created ${result.value.id}. Selected in Sessions only; the TUI has not switched. " +
-                                    "In the native TUI, use Open session or project (default Ctrl+O) and paste this ID.",
-                            NotificationType.INFORMATION,
-                        )
-                        loadSessions()
-                    }
-
-                    is ApiResult.Failure -> {
-                        val message = when (val error = result.error) {
-                            is ApiError.HttpError -> "Failed to create session (HTTP ${error.statusCode})."
-                            is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
-                            is ApiError.ParseError -> "Failed to create session: invalid native response."
-                        }
-                        project.showNotification("Failed to create session", message, NotificationType.ERROR)
-                    }
-                }
-            } finally {
-                toolbar.updateActionsAsync()
-            }
+        mutateSession(Mutation.CREATE, api::createSession) { session ->
+            model.add(0, session)
+            sessions.selectedIndex = 0
+            project.showNotification(
+                "New session created",
+                "Created ${session.id}. Selected in Sessions only; the TUI has not switched. " +
+                        "In the native TUI, use Open session or project (default Ctrl+O) and paste this ID.",
+                NotificationType.INFORMATION,
+            )
         }
     }
 
     fun renameSession(session: SessionListItem, newTitle: String) {
-        if (project.isDisposed) return
         // A modal dialog can outlive a refresh or ENV reset; only rename its original row.
-        if (isBusy || selectedSession !== session) return
-        mutation = Mutation.RENAME
-        requestJob = scope.launch {
-            toolbar.updateActionsAsync()
-            try {
-                val result = try {
-                    runInterruptible(Dispatchers.IO) {
-                        readConnection().flatMap { connection ->
-                            connection?.let { api.renameSession(it, session.id, newTitle) }
-                                ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    ApiResult.Failure(ApiError.NetworkError("Unable to rename session"))
-                }
-                if (project.isDisposed) return@launch
-                when (result) {
-                    is ApiResult.Success -> loadSessions()
-
-                    is ApiResult.Failure -> {
-                        val message = when (val error = result.error) {
-                            is ApiError.HttpError -> "Failed to rename session (HTTP ${error.statusCode})."
-                            is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
-                            is ApiError.ParseError -> "Failed to rename session: invalid native response."
-                        }
-                        project.showNotification("Failed to rename session", message, NotificationType.ERROR)
-                    }
-                }
-            } finally {
-                toolbar.updateActionsAsync()
-            }
-        }
+        if (selectedSession !== session) return
+        mutateSession(Mutation.RENAME, { api.renameSession(it, session.id, newTitle) })
     }
 
     fun deleteSession(session: SessionListItem) {
-        if (project.isDisposed || isBusy || selectedSession !== session) return
-        mutation = Mutation.DELETE
+        if (selectedSession !== session) return
+        mutateSession(Mutation.DELETE, { api.deleteSession(it, session.id) }) {
+            model.removeElement(session)
+        }
+    }
+
+    private suspend fun <T> executeApiRequest(
+        failureMessage: String,
+        request: (OpenCodeConnection) -> ApiResult<T>,
+    ): ApiResult<T> = try {
+        runInterruptible(Dispatchers.IO) {
+            readConnection().flatMap { connection ->
+                connection?.let(request)
+                    ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        ApiResult.Failure(ApiError.NetworkError(failureMessage))
+    }
+
+    private fun <T> mutateSession(
+        operation: Mutation,
+        request: (OpenCodeConnection) -> ApiResult<T>,
+        onSuccess: (T) -> Unit = {},
+    ) {
+        if (project.isDisposed || isBusy || !scope.isActive) return
+        mutation = operation
         requestJob = scope.launch {
             toolbar.updateActionsAsync()
             try {
-                val result = try {
-                    runInterruptible(Dispatchers.IO) {
-                        readConnection().flatMap { connection ->
-                            connection?.let { api.deleteSession(it, session.id) }
-                                ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    ApiResult.Failure(ApiError.NetworkError("Unable to delete session"))
-                }
+                val result = executeApiRequest("Unable to ${operation.verb} session", request)
                 if (project.isDisposed) return@launch
                 when (result) {
                     is ApiResult.Success -> {
-                        model.removeElement(session)
+                        onSuccess(result.value)
                         loadSessions()
                     }
 
                     is ApiResult.Failure -> {
+                        val title = "Failed to ${operation.verb} session"
                         val message = when (val error = result.error) {
-                            is ApiError.HttpError -> "Failed to delete session (HTTP ${error.statusCode})."
+                            is ApiError.HttpError -> "$title (HTTP ${error.statusCode})."
                             is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
-                            is ApiError.ParseError -> "Failed to delete session: invalid native response."
+                            is ApiError.ParseError -> "$title: invalid native response."
                         }
-                        project.showNotification("Failed to delete session", message, NotificationType.ERROR)
+                        project.showNotification(title, message, NotificationType.ERROR)
                     }
                 }
             } finally {

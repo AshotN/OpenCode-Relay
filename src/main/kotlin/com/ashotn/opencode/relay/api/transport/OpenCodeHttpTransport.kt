@@ -23,57 +23,36 @@ class OpenCodeHttpTransport(
     fun get(
         uri: URI,
         authorizationHeader: String?,
-    ): ApiResult<String?> {
-        val request = HttpRequest.newBuilder(uri)
-            .GET()
-            .apply {
-                header("Accept", APPLICATION_JSON)
-                authorizationHeader?.let { header("Authorization", it) }
-                timeout(Duration.ofMillis(defaultReadTimeoutMs.toLong()))
-            }
-            .build()
+    ): ApiResult<String?> = request(HttpMethod.GET, uri, authorizationHeader)
 
-        return send(request)
-    }
-
-    fun post(uri: URI, authorizationHeader: String?, payload: String): ApiResult<String?> {
-        val request = HttpRequest.newBuilder(uri)
-            .POST(HttpRequest.BodyPublishers.ofString(payload, Charsets.UTF_8))
-            .header("Accept", APPLICATION_JSON)
-            .header("Content-Type", APPLICATION_JSON)
-            .apply {
-                authorizationHeader?.let { header("Authorization", it) }
-                timeout(Duration.ofMillis(defaultReadTimeoutMs.toLong()))
-            }
-            .build()
-        return send(request)
-    }
+    fun post(uri: URI, authorizationHeader: String?, payload: String): ApiResult<String?> =
+        request(HttpMethod.POST, uri, authorizationHeader, payload)
 
     fun patch(
         uri: URI,
         authorizationHeader: String?,
         payload: String,
         timeout: Duration? = null,
+    ): ApiResult<String?> = request(HttpMethod.PATCH, uri, authorizationHeader, payload, timeout)
+
+    fun delete(uri: URI, authorizationHeader: String?): ApiResult<String?> =
+        request(HttpMethod.DELETE, uri, authorizationHeader)
+
+    private fun request(
+        method: HttpMethod,
+        uri: URI,
+        authorizationHeader: String?,
+        payload: String? = null,
+        timeout: Duration? = null,
     ): ApiResult<String?> {
         val request = HttpRequest.newBuilder(uri)
-            .method("PATCH", HttpRequest.BodyPublishers.ofString(payload, Charsets.UTF_8))
+            .method(method.name, payload?.let { HttpRequest.BodyPublishers.ofString(it, Charsets.UTF_8) }
+                ?: HttpRequest.BodyPublishers.noBody())
             .header("Accept", APPLICATION_JSON)
-            .header("Content-Type", APPLICATION_JSON)
             .apply {
+                if (payload != null) header("Content-Type", APPLICATION_JSON)
                 authorizationHeader?.let { header("Authorization", it) }
                 timeout(timeout ?: Duration.ofMillis(defaultReadTimeoutMs.toLong()))
-            }
-            .build()
-        return send(request)
-    }
-
-    fun delete(uri: URI, authorizationHeader: String?): ApiResult<String?> {
-        val request = HttpRequest.newBuilder(uri)
-            .DELETE()
-            .header("Accept", APPLICATION_JSON)
-            .apply {
-                authorizationHeader?.let { header("Authorization", it) }
-                timeout(Duration.ofMillis(defaultReadTimeoutMs.toLong()))
             }
             .build()
         return send(request)
