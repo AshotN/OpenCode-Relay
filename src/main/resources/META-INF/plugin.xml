@@ -34,6 +34,15 @@
 
     <actions>
         <action
+                id="com.ashotn.opencode.relay.actions.DeleteSessionAction"
+                class="com.ashotn.opencode.relay.actions.DeleteSessionAction"
+                use-shortcut-of="$Delete"/>
+
+        <action
+                id="com.ashotn.opencode.relay.actions.AutoRenameSessionAction"
+                class="com.ashotn.opencode.relay.actions.AutoRenameSessionAction"/>
+
+        <action
                 id="com.ashotn.opencode.relay.actions.RenameSessionAction"
                 class="com.ashotn.opencode.relay.actions.RenameSessionAction"
                 use-shortcut-of="RenameElement"/>

@@ -71,6 +71,11 @@ class SessionApiClient(
             .map { }
     }
 
+    fun deleteSession(connection: OpenCodeConnection, sessionId: String): ApiResult<Unit> {
+        val endpoint = Endpoints.deleteSession(sessionId)
+        return transport.delete(connection.url.resolve(endpoint.path), connection.authorizationHeader).map { }
+    }
+
     fun createSession(port: Int): ApiResult<CreatedSession> {
         val endpoint = SessionEndpoints.create()
         val response = transport.post(port = port, path = endpoint.path, payload = JsonObject().toString())

@@ -54,6 +54,18 @@ class OpenCodeHttpTransport(
         return send(request)
     }
 
+    fun delete(uri: URI, authorizationHeader: String?): ApiResult<String?> {
+        val request = HttpRequest.newBuilder(uri)
+            .DELETE()
+            .header("Accept", APPLICATION_JSON)
+            .apply {
+                authorizationHeader?.let { header("Authorization", it) }
+                timeout(Duration.ofMillis(defaultReadTimeoutMs.toLong()))
+            }
+            .build()
+        return send(request)
+    }
+
     private fun send(request: HttpRequest): ApiResult<String?> =
         try {
             val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(Charsets.UTF_8))

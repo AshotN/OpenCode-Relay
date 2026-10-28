@@ -1,7 +1,9 @@
 package com.ashotn.opencode.relay.toolwindow
 
 import com.ashotn.opencode.relay.actions.ActionStrings
+import com.ashotn.opencode.relay.actions.AutoRenameSessionAction
 import com.ashotn.opencode.relay.actions.ClearSelectedSessionAction
+import com.ashotn.opencode.relay.actions.DeleteSessionAction
 import com.ashotn.opencode.relay.actions.RenameSessionAction
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
@@ -75,11 +77,13 @@ internal class SessionsPanel(
         }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-    private var refreshJob: Job? = null
-    private var renameJob: Job? = null
+    private var requestJob: Job? = null
+    private enum class Mutation { RENAME, DELETE }
+    private var mutation: Mutation? = null
     val selectedSession: SessionListItem? get() = sessions.selectedValue
-    val isRenaming: Boolean get() = renameJob?.isActive == true
-    val isBusy: Boolean get() = refreshJob?.isActive == true || isRenaming
+    val isBusy: Boolean get() = requestJob?.isActive == true
+    val isRenaming: Boolean get() = isBusy && mutation == Mutation.RENAME
+    val isDeleting: Boolean get() = isBusy && mutation == Mutation.DELETE
 
     private val refreshAction = object : DumbAwareAction("Refresh", "Refresh sessions", AllIcons.Actions.Refresh) {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
@@ -98,7 +102,9 @@ internal class SessionsPanel(
         clearSelection.registerCustomShortcutSet(this, this)
         val renameSession = ActionManager.getInstance().getAction(RenameSessionAction::class.java.name)
         renameSession.registerCustomShortcutSet(this, this)
-        val deleteSession = unavailableAction(ActionStrings.DELETE_SESSION, AllIcons.Actions.GC)
+        val deleteSession = ActionManager.getInstance().getAction(DeleteSessionAction::class.java.name)
+        deleteSession.registerCustomShortcutSet(this, this)
+        val autoRename = ActionManager.getInstance().getAction(AutoRenameSessionAction::class.java.name)
         val actions = DefaultActionGroup().apply {
             add(unavailableAction(ActionStrings.NEW_SESSION, AllIcons.General.Add))
             add(clearSelection)
@@ -114,7 +120,11 @@ internal class SessionsPanel(
             if (!it.valueIsAdjusting) toolbar.updateActionsAsync()
         }
         ListUiUtil.Selection.installSelectionOnRightClick(sessions)
-        PopupHandler.installPopupMenu(sessions, DefaultActionGroup(renameSession, deleteSession), ActionPlaces.POPUP)
+        PopupHandler.installPopupMenu(
+            sessions,
+            DefaultActionGroup(renameSession, autoRename, deleteSession),
+            ActionPlaces.POPUP
+        )
         border = JBUI.Borders.emptyRight(4)
         add(JPanel(BorderLayout()).apply {
             isOpaque = false
@@ -149,8 +159,7 @@ internal class SessionsPanel(
     }
 
     fun reset() {
-        refreshJob?.cancel()
-        renameJob?.cancel()
+        requestJob?.cancel()
         initialLoadAttempted = false
         model.clear()
     }
@@ -158,8 +167,11 @@ internal class SessionsPanel(
     private fun refresh() {
         if (!scope.isActive || project.isDisposed || isBusy) return
         initialLoadAttempted = true
-        refreshJob = scope.launch { loadSessions() }
-        toolbar.updateActionsAsync()
+        mutation = null
+        requestJob = scope.launch {
+            toolbar.updateActionsAsync()
+            loadSessions()
+        }
     }
 
     private suspend fun loadSessions() {
@@ -184,7 +196,9 @@ internal class SessionsPanel(
         if (project.isDisposed) return
         // A modal dialog can outlive a refresh or ENV reset; only rename its original row.
         if (isBusy || selectedSession !== session) return
-        renameJob = scope.launch {
+        mutation = Mutation.RENAME
+        requestJob = scope.launch {
+            toolbar.updateActionsAsync()
             try {
                 val result = try {
                     runInterruptible(Dispatchers.IO) {
@@ -215,7 +229,46 @@ internal class SessionsPanel(
                 toolbar.updateActionsAsync()
             }
         }
-        toolbar.updateActionsAsync()
+    }
+
+    fun deleteSession(session: SessionListItem) {
+        if (project.isDisposed || isBusy || selectedSession !== session) return
+        mutation = Mutation.DELETE
+        requestJob = scope.launch {
+            toolbar.updateActionsAsync()
+            try {
+                val result = try {
+                    runInterruptible(Dispatchers.IO) {
+                        readConnection().flatMap { connection ->
+                            connection?.let { api.deleteSession(it, session.id) }
+                                ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ApiResult.Failure(ApiError.NetworkError("Unable to delete session"))
+                }
+                if (project.isDisposed) return@launch
+                when (result) {
+                    is ApiResult.Success -> {
+                        model.removeElement(session)
+                        loadSessions()
+                    }
+
+                    is ApiResult.Failure -> {
+                        val message = when (val error = result.error) {
+                            is ApiError.HttpError -> "Failed to delete session (HTTP ${error.statusCode})."
+                            is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
+                            is ApiError.ParseError -> "Failed to delete session: invalid native response."
+                        }
+                        project.showNotification("Failed to delete session", message, NotificationType.ERROR)
+                    }
+                }
+            } finally {
+                toolbar.updateActionsAsync()
+            }
+        }
     }
 
     private fun showSessions(result: ApiResult<List<SessionListItem>>) {

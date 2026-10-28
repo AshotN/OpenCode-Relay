@@ -13,6 +13,11 @@ internal object Endpoints {
         "/api/session/${URLEncoder.encode(sessionId, StandardCharsets.UTF_8).replace("+", "%20")}",
     )
 
+    fun deleteSession(sessionId: String): ApiEndpoint = ApiEndpoint(
+        HttpMethod.DELETE,
+        "/api/session/${URLEncoder.encode(sessionId, StandardCharsets.UTF_8).replace("+", "%20")}",
+    )
+
     // shortcut: latest 50 sessions only; add pagination when older sessions are needed.
     fun sessions(directory: String): ApiEndpoint = ApiEndpoint(
         HttpMethod.GET,
