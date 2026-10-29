@@ -4,12 +4,15 @@ import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
 import com.ashotn.opencode.relay.api.session.SessionChangeScope
+import com.ashotn.opencode.relay.api.event.OpenCodeEvent
+import com.ashotn.opencode.relay.api.event.OpenCodeEventService
 import com.ashotn.opencode.relay.api.session.SessionFileChange
 import com.ashotn.opencode.relay.api.session.SessionListItem
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.flatMap
 import com.ashotn.opencode.relay.util.showNotification
+import com.ashotn.opencode.relay.util.getStringOrNull
 import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.editor.DiffEditorTabFilesManager
 import com.intellij.diff.editor.SimpleDiffVirtualFile
@@ -22,6 +25,7 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
@@ -37,9 +41,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.event.MouseEvent
@@ -52,10 +61,12 @@ import javax.swing.ListSelectionModel
 internal class SessionFilesPanel(
     private val project: Project,
     private val readConnection: () -> ApiResult<OpenCodeConnection?> = { ManagedServiceClient().readConnection(project) },
+    private val events: SharedFlow<OpenCodeEvent> = project.service<OpenCodeEventService>().events,
 ) : JPanel(BorderLayout()), Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private val api = SessionApiClient()
     private var requestJob: Job? = null
+    private var eventJob: Job? = null
     private var session: SessionListItem? = null
 
     private val scopeSelector = ComboBox(arrayOf("Whole session", "Latest turn"))
@@ -160,19 +171,61 @@ internal class SessionFilesPanel(
         if (session?.id == selected?.id && session?.directory == selected?.directory) return
 
         session = selected
-        refresh()
+        if (selected == null) {
+            eventJob?.cancel()
+            eventJob = null
+            requestJob?.cancel()
+            refreshUI()
+        } else if (eventJob == null && !project.isDisposed && scope.isActive) {
+            startEventListener()
+        } else {
+            refresh()
+        }
+    }
+
+    private fun startEventListener() {
+        files.emptyText.text = "Loading recorded changes…"
+        eventJob = scope.launch {
+            events
+                // Subscribe before the initial read so completion events cannot fall into a gap.
+                .onSubscription { withContext(Dispatchers.EDT) { refresh() } }
+                .filter(::isReviewRefresh)
+                .flowOn(Dispatchers.Default)
+                .collect { event ->
+                    val current = session ?: return@collect
+                    if (event.type == "server.connected") {
+                        refresh()
+                        return@collect
+                    }
+
+                    if (event.data.getStringOrNull("sessionID") != current.id) return@collect
+                    if (event.directory != null && event.directory != current.directory) return@collect
+
+                    refresh()
+                }
+        }
+    }
+
+    private fun isReviewRefresh(event: OpenCodeEvent): Boolean = when (event.type) {
+        "server.connected", "session.execution.succeeded", "session.execution.failed" -> true
+        // Native resumes the same turn after shutdown rather than recording an idle boundary.
+        "session.execution.interrupted" -> event.data.getStringOrNull("reason") != "shutdown"
+        else -> false
+    }
+
+    private fun refreshUI() {
+        model.clear()
+        unavailableChanges.clear()
+        files.emptyText.text = if (session == null) "Select a session" else "Loading recorded changes…"
+        toolbar.updateActionsAsync()
     }
 
     private fun refresh() {
+        val selected = session ?: return
         requestJob?.cancel()
-        model.clear()
-        unavailableChanges.clear()
+        refreshUI()
 
-        val selected = session
-        files.emptyText.text = if (selected == null) "Select a session" else "Loading recorded changes…"
-
-        if (selected == null || project.isDisposed || !scope.isActive) {
-            toolbar.updateActionsAsync()
+        if (project.isDisposed || !scope.isActive) {
             return
         }
 

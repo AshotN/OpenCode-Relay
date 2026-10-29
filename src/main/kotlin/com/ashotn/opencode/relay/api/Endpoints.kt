@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets
 internal object Endpoints {
     fun info(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/info")
 
+    fun events(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/event")
+
     fun createSession(): ApiEndpoint = ApiEndpoint(HttpMethod.POST, "/api/session")
 
     fun renameSession(sessionId: String): ApiEndpoint = ApiEndpoint(
