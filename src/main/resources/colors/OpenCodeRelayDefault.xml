@@ -1,0 +1,9 @@
+<list>
+    <option name="OPENCODE_RELAY_REMOVED_LINES">
+        <value>
+            <option name="FOREGROUND" value="d25050"/>
+            <option name="BACKGROUND" value="ffd6d6"/>
+            <option name="ERROR_STRIPE_COLOR" value="bc3f3f"/>
+        </value>
+    </option>
+</list>

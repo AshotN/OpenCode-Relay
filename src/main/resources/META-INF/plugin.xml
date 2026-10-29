@@ -28,6 +28,9 @@
                 key="configurable.opencode.displayName"
         />
         <notificationGroup id="OpenCode Relay" displayType="BALLOON" key="notification.group.opencode"/>
+        <colorSettingsPage implementation="com.ashotn.opencode.relay.settings.OpenCodeColorSettingsPage"/>
+        <additionalTextAttributes scheme="Default" file="colors/OpenCodeRelayDefault.xml"/>
+        <additionalTextAttributes scheme="Darcula" file="colors/OpenCodeRelayDarcula.xml"/>
         <backgroundPostStartupActivity implementation="com.ashotn.opencode.relay.OpenCodeStartupActivity"/>
         <consoleFilterProvider
                 implementation="com.ashotn.opencode.relay.terminal.OpenCodeFileMentionFilterProvider"/>
