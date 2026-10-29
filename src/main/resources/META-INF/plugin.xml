@@ -10,6 +10,7 @@
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.vcs</depends>
     <depends>org.jetbrains.plugins.terminal</depends>
     <depends optional="true" config-file="withJetBrainsMcp.xml">com.intellij.mcpServer</depends>
 
