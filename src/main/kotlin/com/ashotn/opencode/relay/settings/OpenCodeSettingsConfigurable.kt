@@ -25,6 +25,7 @@ import javax.swing.text.JTextComponent
 
 class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigurable("OpenCode Relay") {
     private var executablePath = ""
+    private var inlineDiffEnabled = true
     private var inlineTerminalEnabled = true
     private var terminalEngine = OpenCodeSettings.TerminalEngine.CLASSIC
     internal lateinit var executablePathField: TextFieldWithBrowseButton
@@ -81,15 +82,14 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
                     )
                 }
             }
-            // Unported settings are read-only: Apply must not overwrite their saved values.
             group("Editor") {
                 row {
-                    checkBox("Show inline diff highlights")
-                        .bindSelected({ settings.inlineDiffEnabled }, {})
-                        .enabled(false)
-                        .comment("Awaiting V2 support. Saved value retained.")
+                    checkBox("Show latest-turn inline diffs")
+                        .bindSelected(::inlineDiffEnabled)
+                        .comment("Last turn with changes, regardless of Files scope.")
                 }
             }
+            // Unported settings are read-only: Apply must not overwrite their saved values.
             group("AI Guidance") {
                 row {
                     checkBox("Inject JetBrains guidance into OpenCode prompts")
@@ -185,6 +185,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
         super.apply()
         settings.executablePath = newPath
         settings.serverEnvironmentVariables = newEnvironment
+        settings.inlineDiffEnabled = inlineDiffEnabled
         settings.inlineTerminalEnabled = inlineTerminalEnabled
         settings.terminalEngine = terminalEngine
         resolution?.let(plugin::setExecutableResolutionState)
@@ -210,6 +211,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
     private fun loadSettings() {
         val settings = OpenCodeSettings.getInstance(project)
         executablePath = settings.executablePath
+        inlineDiffEnabled = settings.inlineDiffEnabled
         inlineTerminalEnabled = settings.inlineTerminalEnabled
         terminalEngine = settings.terminalEngine
         if (::environmentModel.isInitialized) environmentModel.setItems(settings.serverEnvironmentVariables)
