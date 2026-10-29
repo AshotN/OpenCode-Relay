@@ -3,6 +3,7 @@ package com.ashotn.opencode.relay.api.session
 import com.ashotn.opencode.relay.api.Endpoints
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.transport.ApiError
+import com.ashotn.opencode.relay.api.transport.ApiEndpoint
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.OpenCodeHttpTransport
 import com.ashotn.opencode.relay.api.transport.map
@@ -42,22 +43,17 @@ class SessionApiClient(
     fun listSessions(connection: OpenCodeConnection): ApiResult<List<SessionListItem>> {
         val endpoint = Endpoints.sessions(connection.directory)
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
-        return transport.mapJsonObjectResponse(response) { page ->
-            try {
-                val data = page.getAsJsonArray("data") ?: error("Missing session data")
-                val sessions = data.map { element ->
-                    val item = element.asJsonObject
-                    val id = item.getStringOrNull("id")?.takeIf { it.isNotBlank() } ?: error("Missing session id")
-                    val directory = item.getObjectOrNull("location")?.getStringOrNull("directory")
-                        ?: error("Missing session directory")
-                    require(directory == connection.directory) { "Session belongs to another directory" }
-                    SessionListItem(id, item.getStringOrNull("title"), directory)
-                }
-                ApiResult.Success(sessions)
-            } catch (_: RuntimeException) {
-                ApiResult.Failure(ApiError.ParseError("Invalid session list or mismatched directory"))
+        return parseResponse(response, endpoint, "Invalid session list or mismatched directory") { page ->
+            val data = page.getAsJsonArray("data") ?: error("Missing session data")
+            data.map { element ->
+                val item = element.asJsonObject
+                val id = item.getStringOrNull("id")?.takeIf { it.isNotBlank() } ?: error("Missing session id")
+                val directory = item.getObjectOrNull("location")?.getStringOrNull("directory")
+                    ?: error("Missing session directory")
+                require(directory == connection.directory) { "Session belongs to another directory" }
+                SessionListItem(id, item.getStringOrNull("title"), directory)
             }
-        }.withParseContext(endpoint)
+        }
     }
 
     fun createSession(connection: OpenCodeConnection): ApiResult<SessionListItem> {
@@ -65,17 +61,15 @@ class SessionApiClient(
         val payload = JsonObject().apply {
             add("location", JsonObject().apply { addProperty("directory", connection.directory) })
         }
-        val response = transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, payload.toString())
-        return transport.mapJsonObjectResponse(response) { envelope ->
+        val response =
+            transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, payload.toString())
+        return parseResponse(response, endpoint, "Invalid created session or mismatched directory") { envelope ->
             val session = envelope.getObjectOrNull("data")
             val id = session?.getStringOrNull("id")
             val directory = session?.getObjectOrNull("location")?.getStringOrNull("directory")
-            if (id.isNullOrBlank() || directory != connection.directory) {
-                ApiResult.Failure(ApiError.ParseError("Invalid created session or mismatched directory"))
-            } else {
-                ApiResult.Success(SessionListItem(id, session.getStringOrNull("title"), directory))
-            }
-        }.withParseContext(endpoint)
+            require(!id.isNullOrBlank() && directory == connection.directory)
+            SessionListItem(id, session.getStringOrNull("title"), directory)
+        }
     }
 
     fun renameSession(connection: OpenCodeConnection, sessionId: String, title: String): ApiResult<Unit> {
@@ -94,70 +88,18 @@ class SessionApiClient(
         return transport.delete(connection.url.resolve(endpoint.path), connection.authorizationHeader).map { }
     }
 
-    fun fetchSessionChanges(
-        connection: OpenCodeConnection,
-        sessionId: String,
-        scope: SessionChangeScope = SessionChangeScope.LATEST_TURN,
-    ): ApiResult<List<SessionFileChange>> {
-        val endpoint = when (scope) {
-            SessionChangeScope.LATEST_TURN -> Endpoints.sessionDiff(sessionId)
-            SessionChangeScope.WHOLE_SESSION -> {
-                val from = when (val result = fetchUserMessageAnchor(connection, sessionId, latest = false)) {
-                    is ApiResult.Failure -> return result
-                    is ApiResult.Success -> result.value ?: return ApiResult.Success(emptyList())
-                }
-                val to = when (val result = fetchUserMessageAnchor(connection, sessionId, latest = true)) {
-                    is ApiResult.Failure -> return result
-                    is ApiResult.Success -> result.value ?: return ApiResult.Success(emptyList())
-                }
-                Endpoints.sessionDiff(sessionId, from, to)
-            }
-        }
-        val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
-        return transport.mapJsonObjectResponse(response) { envelope ->
-            try {
-                val data = envelope.getAsJsonArray("data") ?: error("Missing diff data")
-                ApiResult.Success(data.map { element ->
-                    val item = element.asJsonObject
-                    SessionFileChange(
-                        file = item.requiredString("file").also { require(it.isNotBlank()) },
-                        patch = item.requiredString("patch"),
-                        additions = item.nonNegativeInt("additions"),
-                        deletions = item.nonNegativeInt("deletions"),
-                        status = when (item.requiredString("status")) {
-                            "added" -> SessionFileStatus.ADDED
-                            "deleted" -> SessionFileStatus.DELETED
-                            "modified" -> SessionFileStatus.MODIFIED
-                            else -> error("Invalid file status")
-                        },
-                    )
-                })
-            } catch (_: RuntimeException) {
-                ApiResult.Failure(ApiError.ParseError("Invalid session diff data"))
-            }
-        }.withParseContext(endpoint)
-    }
 
-    private fun fetchUserMessageAnchor(
-        connection: OpenCodeConnection,
-        sessionId: String,
-        latest: Boolean,
-    ): ApiResult<String?> {
-        val endpoint = Endpoints.sessionUserMessage(sessionId, latest)
-        val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
+    private fun <T> parseResponse(
+        response: ApiResult<String?>,
+        endpoint: ApiEndpoint,
+        errorMessage: String,
+        parse: (JsonObject) -> T,
+    ): ApiResult<T> {
         return transport.mapJsonObjectResponse(response) { envelope ->
             try {
-                val data = envelope.getAsJsonArray("data") ?: error("Missing message data")
-                require(data.size() <= 1)
-                val message = data.firstOrNull()?.asJsonObject
-                if (message == null) {
-                    ApiResult.Success(null)
-                } else {
-                    require(message.requiredString("type") == "user")
-                    ApiResult.Success(message.requiredString("id").also { require(it.isNotBlank()) })
-                }
+                ApiResult.Success(parse(envelope))
             } catch (_: RuntimeException) {
-                ApiResult.Failure(ApiError.ParseError("Invalid user message anchor"))
+                ApiResult.Failure(ApiError.ParseError(errorMessage))
             }
         }.withParseContext(endpoint)
     }
