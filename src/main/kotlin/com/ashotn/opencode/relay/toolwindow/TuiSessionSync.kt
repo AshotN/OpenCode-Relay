@@ -1,7 +1,9 @@
 package com.ashotn.opencode.relay.toolwindow
 
 import com.ashotn.opencode.relay.OpenCodeProcessEnvironment
+import com.ashotn.opencode.relay.OpenCodeRelayPromptPlugin
 import com.ashotn.opencode.relay.api.tui.TuiSessionBridge
+import com.ashotn.opencode.relay.settings.OpenCodeSettings
 import com.ashotn.opencode.relay.tui.TuiSessionPlugin
 import com.ashotn.opencode.relay.util.showNotification
 import com.intellij.notification.NotificationType
@@ -38,9 +40,17 @@ internal class TuiSessionSync(private val project: Project, private val sessions
     suspend fun prepare(executablePath: String, environment: Map<String, String>): Map<String, String> {
         val generation = launch
         return try {
+            val guidance = if (OpenCodeSettings.getInstance(project).relayCompanionEnabled) {
+                OpenCodeRelayPromptPlugin.ideGuidance()
+            } else null
+            val projectDirectory = requireNotNull(project.basePath)
             runInterruptible(Dispatchers.IO) {
-                TuiSessionPlugin.install(OpenCodeProcessEnvironment.tuiConfigDirectory(executablePath, environment))
+                TuiSessionPlugin.install(
+                    OpenCodeProcessEnvironment.tuiConfigDirectory(executablePath, environment),
+                    projectDirectory, guidance,
+                )
             }
+            if (guidance == null) return emptyMap()
             val preparedBridge = TuiSessionBridge(scope) { selection ->
                 scope.launch {
                     val sessionId = selection.sessionId
@@ -57,8 +67,8 @@ internal class TuiSessionSync(private val project: Project, private val sessions
             bridge?.close()
             bridge = null
             project.showNotification(
-                "TUI session sync unavailable",
-                "Unable to prepare the bundled TUI companion. The terminal can still be used independently.",
+                "Relay companion unavailable",
+                "Unable to prepare the bundled Relay companion. The terminal can still be used independently.",
                 NotificationType.ERROR,
             )
             emptyMap()

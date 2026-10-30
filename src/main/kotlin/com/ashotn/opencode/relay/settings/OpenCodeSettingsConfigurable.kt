@@ -26,6 +26,7 @@ import javax.swing.text.JTextComponent
 class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigurable("OpenCode Relay") {
     private var executablePath = ""
     private var inlineDiffEnabled = true
+    private var relayCompanionEnabled = true
     private var inlineTerminalEnabled = true
     private var terminalEngine = OpenCodeSettings.TerminalEngine.CLASSIC
     internal lateinit var executablePathField: TextFieldWithBrowseButton
@@ -90,12 +91,11 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
                 }
             }
             // Unported settings are read-only: Apply must not overwrite their saved values.
-            group("AI Guidance") {
+            group("Relay Companion") {
                 row {
-                    checkBox("Inject JetBrains guidance into OpenCode prompts")
-                        .bindSelected({ settings.relayPromptInjectionEnabled }, {})
-                        .enabled(false)
-                        .comment("Awaiting V2 support. Saved value retained.")
+                    checkBox("Enable Relay companion")
+                        .bindSelected(::relayCompanionEnabled)
+                        .comment("Session synchronization and project prompt guidance, including terminal/SSH continuation. Applied on embedded client start.")
                 }
                 row {
                     checkBox("Show JetBrains MCP availability warning")
@@ -186,6 +186,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
         settings.executablePath = newPath
         settings.serverEnvironmentVariables = newEnvironment
         settings.inlineDiffEnabled = inlineDiffEnabled
+        settings.relayCompanionEnabled = relayCompanionEnabled
         settings.inlineTerminalEnabled = inlineTerminalEnabled
         settings.terminalEngine = terminalEngine
         resolution?.let(plugin::setExecutableResolutionState)
@@ -212,6 +213,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
         val settings = OpenCodeSettings.getInstance(project)
         executablePath = settings.executablePath
         inlineDiffEnabled = settings.inlineDiffEnabled
+        relayCompanionEnabled = settings.relayCompanionEnabled
         inlineTerminalEnabled = settings.inlineTerminalEnabled
         terminalEngine = settings.terminalEngine
         if (::environmentModel.isInitialized) environmentModel.setItems(settings.serverEnvironmentVariables)

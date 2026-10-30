@@ -43,7 +43,7 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
         var executablePath: String = "",
         var autoStartOnStartup: Boolean = false,
         var inlineDiffEnabled: Boolean = true,
-        var relayPromptInjectionEnabled: Boolean = true,
+        var relayCompanionEnabled: Boolean = true,
         var diffTraceEnabled: Boolean = false,
         var diffTraceHistoryEnabled: Boolean = false,
         var inlineTerminalEnabled: Boolean = true,
@@ -127,10 +127,10 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
             state.inlineDiffEnabled = value
         }
 
-    var relayPromptInjectionEnabled: Boolean
-        get() = state.relayPromptInjectionEnabled
+    var relayCompanionEnabled: Boolean
+        get() = state.relayCompanionEnabled
         set(value) {
-            state.relayPromptInjectionEnabled = value
+            state.relayCompanionEnabled = value
         }
 
     var diffTraceEnabled: Boolean
@@ -195,7 +195,7 @@ fun OpenCodeSettings.State.toSnapshot(): OpenCodeSettingsSnapshot = OpenCodeSett
     executablePath = executablePath,
     autoStartOnStartup = autoStartOnStartup,
     inlineDiffEnabled = inlineDiffEnabled,
-    relayPromptInjectionEnabled = relayPromptInjectionEnabled,
+    relayCompanionEnabled = relayCompanionEnabled,
     diffTraceEnabled = diffTraceEnabled,
     diffTraceHistoryEnabled = diffTraceHistoryEnabled,
     inlineTerminalEnabled = inlineTerminalEnabled,
