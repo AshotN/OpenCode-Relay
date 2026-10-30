@@ -66,6 +66,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     private val terminalContent = JPanel(BorderLayout())
     private val sessionsPanel = SessionsPanel(project)
     private val filesPanel = SessionFilesPanel(project)
+    private val reviewController = SessionReviewController(project, filesPanel)
     private val reviewPanel = createReviewPanel()
 
     // Split pane that stacks content (top) and TUI (bottom).
@@ -86,7 +87,8 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         Disposer.register(plugin, this)
         Disposer.register(this, sessionsPanel)
         Disposer.register(this, filesPanel)
-        sessionsPanel.onSelectionChanged = filesPanel::selectSession
+        Disposer.register(this, reviewController)
+        sessionsPanel.onSelectionChanged = reviewController::selectSession
         project.messageBus.connect(this).subscribe(
             OpenCodeInfoChangedListener.TOPIC,
             OpenCodeInfoChangedListener { restartTerminal() },
@@ -97,7 +99,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
                 swapTuiPanelIfEngineChanged()
                 if (!old.inlineTerminalEnabled && new.inlineTerminalEnabled) clientExited = false
                 if (old.serverEnvironmentVariables != new.serverEnvironmentVariables) {
-                    filesPanel.selectSession(null)
+                    reviewController.selectSession(null)
                     sessionsPanel.reset()
                     tuiPanel.stop()
                     clientExited = false
