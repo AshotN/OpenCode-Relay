@@ -3,6 +3,7 @@ package com.ashotn.opencode.relay.toolwindow
 import com.ashotn.opencode.relay.actions.ActionStrings
 import com.ashotn.opencode.relay.actions.OpenSettingsAction
 import com.ashotn.opencode.relay.actions.ResetPluginAction
+import com.ashotn.opencode.relay.actions.ToggleBraveModeAction
 import com.ashotn.opencode.relay.actions.ToggleSessionsSectionAction
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -24,6 +25,7 @@ class OpenCodeToolWindowFactory : ToolWindowFactory, DumbAware {
         toolWindow.setTitleActions(
             listOf(
                 ToggleSessionsSectionAction(project),
+                ToggleBraveModeAction(project),
                 unavailableLauncher(ActionStrings.OPEN_TERMINAL.text, AllIcons.Debugger.Console),
                 unavailableLauncher(ActionStrings.OPEN_BROWSER.text, AllIcons.Toolwindows.WebToolWindow),
                 ResetPluginAction(project),

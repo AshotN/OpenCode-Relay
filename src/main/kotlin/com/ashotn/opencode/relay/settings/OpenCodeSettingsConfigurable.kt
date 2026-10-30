@@ -104,14 +104,6 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
                         .comment("Awaiting V2 support. Saved value retained.")
                 }
             }
-            group("Permissions") {
-                row {
-                    checkBox("Enable brave mode")
-                        .bindSelected({ settings.braveModeEnabled }, {})
-                        .enabled(false)
-                        .comment("Awaiting V2 support. Saved value retained.")
-                }
-            }
             group("Terminal") {
                 row { checkBox("Show embedded terminal").bindSelected(::inlineTerminalEnabled) }
                 buttonsGroup("Terminal engine:") {
