@@ -214,18 +214,21 @@ internal class SessionsPanel(
 
     private fun refresh() {
         if (!scope.isActive || project.isDisposed || isBusy) return
+        val initialLoad = !initialLoadAttempted
         initialLoadAttempted = true
         mutation = null
         requestJob = scope.launch {
             toolbar.updateActionsAsync()
-            loadSessions()
+            loadSessions(initialLoad)
         }
     }
 
-    private suspend fun loadSessions() {
+    private suspend fun loadSessions(initialLoad: Boolean = false) {
         val result = executeApiRequest("Unable to read project sessions", api::listSessions)
         if (project.isDisposed) return
-        showSessions(result)
+        // Native may still be starting; server.connected will trigger the next read.
+        val waitingForService = initialLoad && result is ApiResult.Failure && result.error is ApiError.NetworkError
+        if (!waitingForService) showSessions(result)
         toolbar.updateActionsAsync()
     }
 
