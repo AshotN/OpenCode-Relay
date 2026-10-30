@@ -10,6 +10,11 @@ internal object Endpoints {
 
     fun events(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/event")
 
+    fun relayGuidance(directory: String): ApiEndpoint = ApiEndpoint(
+        HttpMethod.POST,
+        withQuery("/api/rpc/opencode-relay/setGuidance", "location[directory]" to directory),
+    )
+
     fun createSession(): ApiEndpoint = ApiEndpoint(HttpMethod.POST, "/api/session")
 
     fun renameSession(sessionId: String): ApiEndpoint = ApiEndpoint(

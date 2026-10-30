@@ -1,4 +1,5 @@
 import {createConnection} from "node:net"
+import guidanceRpc from "./guidance-rpc.js"
 
 export default {
     id: "opencode-relay",
@@ -6,6 +7,15 @@ export default {
         const port = Number(process.env.RELAY_TUI_BRIDGE_PORT)
         const token = process.env.RELAY_TUI_BRIDGE_TOKEN
         if (!Number.isInteger(port) || port < 1 || port > 65535 || !token) return
+
+        if (process.env.RELAY_IDE_CONTEXT) {
+            try {
+                const {directory, guidance} = JSON.parse(process.env.RELAY_IDE_CONTEXT)
+                await ctx.client.rpc(guidanceRpc).setGuidance(guidance, {location: {directory}})
+            } catch {
+                ctx.ui.toast.show({variant: "error", message: "Unable to register Relay prompt context."})
+            }
+        }
 
         // Use the host runtime: a bundled second Solid instance cannot observe the native router.
         const {createEffect} = await import("solid-js")
