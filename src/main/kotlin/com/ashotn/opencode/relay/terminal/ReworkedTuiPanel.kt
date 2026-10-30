@@ -68,7 +68,7 @@ class ReworkedTuiPanel(
      *
      * Must be called on the EDT.
      */
-    override fun startIfNeeded() {
+    override fun startIfNeeded(environmentOverrides: Map<String, String>) {
         if (terminalView != null) return
 
         try {
@@ -80,7 +80,7 @@ class ReworkedTuiPanel(
 
             val workingDir = project.basePath ?: System.getProperty("user.home")
             val environmentVariables = OpenCodeSettings.getInstance(project)
-                .processEnvironmentVariables()
+                .processEnvironmentVariables(environmentOverrides)
             val command = OpenCodeProcessEnvironment.tuiCommand(executablePath, workingDir, environmentVariables)
             val manager = TerminalToolWindowTabsManager.getInstance(project)
 

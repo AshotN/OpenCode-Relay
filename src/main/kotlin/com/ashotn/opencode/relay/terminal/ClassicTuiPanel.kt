@@ -70,7 +70,7 @@ class ClassicTuiPanel(
      *
      * Must be called on the EDT.
      */
-    override fun startIfNeeded() {
+    override fun startIfNeeded(environmentOverrides: Map<String, String>) {
         if (terminalWidget != null) return
 
         //For test
@@ -88,7 +88,7 @@ class ClassicTuiPanel(
 
             val workingDir = project.basePath ?: System.getProperty("user.home")
             val environmentVariables = OpenCodeSettings.getInstance(project)
-                .processEnvironmentVariables()
+                .processEnvironmentVariables(environmentOverrides)
             val command = OpenCodeProcessEnvironment.tuiCommand(executablePath, workingDir, environmentVariables)
 
             val runner = ClipboardAwareTerminalRunner(project)

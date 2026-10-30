@@ -1,9 +1,13 @@
 package com.ashotn.opencode.relay
 
+import com.intellij.execution.process.CapturingProcessAdapter
+import com.intellij.execution.process.OSProcessHandler
+import com.intellij.execution.process.ProcessOutput
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.EnvironmentUtil
 import java.io.File
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
 internal object OpenCodeProcessEnvironment {
 
@@ -12,6 +16,29 @@ internal object OpenCodeProcessEnvironment {
     const val DEVELOPMENT_SERVICE_REGISTRATION_PROPERTY = "opencode.relay.devServiceRegistration"
 
     fun developmentLauncherPath(): String? = System.getProperty(DEVELOPMENT_LAUNCHER_PROPERTY)
+
+    fun tuiConfigDirectory(executablePath: String, environmentVariables: Map<String, String>): Path {
+        val process = ProcessBuilder(command(executablePath, "debug", "paths", "config"))
+            .apply { configure(this, executablePath, environmentVariables) }
+            .start()
+        try {
+            val output = ProcessOutput()
+            val handler = OSProcessHandler(process, "OpenCode debug paths config", Charsets.UTF_8)
+            handler.addProcessListener(CapturingProcessAdapter(output))
+            handler.startNotify()
+            // Java's wait is interruptible; the IDE handler's timed wait consumes coroutine interrupts.
+            check(process.waitFor(10, TimeUnit.SECONDS) && handler.waitFor(1000) && process.exitValue() == 0) {
+                "Native config-directory query failed"
+            }
+            val directory = output.stdout.removeSuffix("\n").removeSuffix("\r")
+            require(directory.isNotEmpty() && '\n' !in directory && '\r' !in directory) {
+                "Native config-directory query returned an invalid path"
+            }
+            return Path.of(directory).also { require(it.isAbsolute) { "Native config directory must be absolute" } }
+        } finally {
+            process.destroyForcibly()
+        }
+    }
 
     fun serviceRegistrationFile(environmentVariables: Map<String, String>): Path {
         val environment = System.getenv().toMutableMap()

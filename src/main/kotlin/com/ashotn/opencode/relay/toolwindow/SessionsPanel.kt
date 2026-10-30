@@ -5,6 +5,8 @@ import com.ashotn.opencode.relay.actions.ClearSelectedSessionAction
 import com.ashotn.opencode.relay.actions.DeleteSessionAction
 import com.ashotn.opencode.relay.actions.NewSessionAction
 import com.ashotn.opencode.relay.actions.RenameSessionAction
+import com.ashotn.opencode.relay.api.event.OpenCodeEvent
+import com.ashotn.opencode.relay.api.event.OpenCodeEventService
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
@@ -12,6 +14,7 @@ import com.ashotn.opencode.relay.api.session.SessionListItem
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.flatMap
+import com.ashotn.opencode.relay.core.session.PendingSessionSelection
 import com.ashotn.opencode.relay.util.showNotification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
@@ -25,6 +28,7 @@ import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.ui.PopupHandler
@@ -40,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -53,6 +58,7 @@ import javax.swing.ListSelectionModel
 
 internal class SessionsPanel(
     private val project: Project,
+    private val events: SharedFlow<OpenCodeEvent> = project.service<OpenCodeEventService>().events,
     private val readConnection: () -> ApiResult<OpenCodeConnection?> = { ManagedServiceClient().readConnection(project) },
 ) : JPanel(BorderLayout()), Disposable, UiDataProvider {
     private val model = DefaultListModel<SessionListItem>()
@@ -77,11 +83,14 @@ internal class SessionsPanel(
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private var requestJob: Job? = null
+    private val pendingSelection = PendingSessionSelection()
+    private var eventJob: Job? = null
 
     private enum class Mutation(val verb: String) { CREATE("create"), RENAME("rename"), DELETE("delete") }
 
     private var mutation: Mutation? = null
     var onSelectionChanged: (SessionListItem?) -> Unit = {}
+    var onSessionChosen: (SessionListItem?) -> Unit = {}
     private var replacingRows = false
     val selectedSession: SessionListItem? get() = sessions.selectedValue
     val isBusy: Boolean get() = requestJob?.isActive == true
@@ -125,7 +134,11 @@ internal class SessionsPanel(
         sessions.addListSelectionListener {
             if (!it.valueIsAdjusting) {
                 toolbar.updateActionsAsync()
-                if (!replacingRows) onSelectionChanged(selectedSession)
+                if (!replacingRows) {
+                    cancelPendingSelection()
+                    onSelectionChanged(selectedSession)
+                    onSessionChosen(selectedSession)
+                }
             }
         }
         ListUiUtil.Selection.installSelectionOnRightClick(sessions)
@@ -154,13 +167,49 @@ internal class SessionsPanel(
     }
 
     fun setAreaVisible(visible: Boolean) {
-        if (visible && !initialLoadAttempted) refresh()
+        if (!visible) return
+        if (eventJob == null) eventJob = scope.launch {
+            events.collect { event ->
+                if (event.type == "server.connected" ||
+                    event.type == "session.created" && event.directory == project.basePath
+                ) {
+                    requestJob?.join()
+                    refresh()
+                }
+            }
+        }
+        if (!initialLoadAttempted) refresh()
     }
 
     fun reset() {
         requestJob?.cancel()
+        cancelPendingSelection()
         initialLoadAttempted = false
         model.clear()
+    }
+
+    fun cancelPendingSelection() {
+        pendingSelection.clear()
+    }
+
+    fun handleTuiSessionChanged(sessionId: String?) {
+        if (!scope.isActive || project.isDisposed) return
+        val deferred = pendingSelection.shouldDeferSelection(sessionId) { id ->
+            (0 until model.size()).any { model[it].id == id }
+        }
+        if (selectedSession?.id == sessionId) return
+        selectSessionRow(if (deferred) null else sessionId)
+    }
+
+    private fun selectSessionRow(sessionId: String?) {
+        replacingRows = true
+        try {
+            val index = (0 until model.size()).firstOrNull { model[it].id == sessionId }
+            if (index == null) sessions.clearSelection() else sessions.selectedIndex = index
+        } finally {
+            replacingRows = false
+        }
+        onSelectionChanged(selectedSession)
     }
 
     private fun refresh() {
@@ -182,14 +231,16 @@ internal class SessionsPanel(
 
     fun createSession() {
         mutateSession(Mutation.CREATE, api::createSession) { session ->
-            model.add(0, session)
-            sessions.selectedIndex = 0
-            project.showNotification(
-                "New session created",
-                "Created ${session.id}. Selected in Sessions only; the TUI has not switched. " +
-                        "In the native TUI, use Open session or project (default Ctrl+O) and paste this ID.",
-                NotificationType.INFORMATION,
-            )
+            cancelPendingSelection()
+            replacingRows = true
+            try {
+                model.add(0, session)
+                sessions.selectedIndex = 0
+            } finally {
+                replacingRows = false
+            }
+            onSelectionChanged(session)
+            onSessionChosen(session)
         }
     }
 
@@ -202,7 +253,13 @@ internal class SessionsPanel(
     fun deleteSession(session: SessionListItem) {
         if (selectedSession !== session) return
         mutateSession(Mutation.DELETE, { api.deleteSession(it, session.id) }) {
-            model.removeElement(session)
+            replacingRows = true
+            try {
+                model.removeElement(session)
+            } finally {
+                replacingRows = false
+            }
+            onSelectionChanged(selectedSession)
         }
     }
 
@@ -259,16 +316,16 @@ internal class SessionsPanel(
     private fun showSessions(result: ApiResult<List<SessionListItem>>) {
         when (result) {
             is ApiResult.Success -> {
-                val selectedId = sessions.selectedValue?.id
+                val selectedId = pendingSelection.consumeIfResolved(result.value.map { it.id }.toSet())
+                    ?: selectedSession?.id
                 replacingRows = true
                 try {
                     model.clear()
                     model.addAll(result.value)
-                    sessions.selectedIndex = result.value.indexOfFirst { it.id == selectedId }
                 } finally {
                     replacingRows = false
                 }
-                onSelectionChanged(selectedSession)
+                selectSessionRow(selectedId)
             }
 
             is ApiResult.Failure -> {
@@ -287,6 +344,7 @@ internal class SessionsPanel(
     }
 
     override fun dispose() {
+        cancelPendingSelection()
         scope.cancel()
         sessions.clearSelection()
     }

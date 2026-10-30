@@ -25,7 +25,7 @@ interface TuiPanel : Disposable {
      * Creates and starts the terminal session if one is not already running.
      * Must be called on the EDT. Safe to call multiple times.
      */
-    fun startIfNeeded()
+    fun startIfNeeded(environmentOverrides: Map<String, String> = emptyMap())
 
     /** Stops the running session (if any). */
     fun stop()

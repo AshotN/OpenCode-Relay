@@ -7,11 +7,13 @@ import com.ashotn.opencode.relay.settings.OpenCodeSettings
 import com.ashotn.opencode.relay.settings.OpenCodeSettings.TerminalEngine
 import com.ashotn.opencode.relay.settings.OpenCodeSettingsChangedListener
 import com.ashotn.opencode.relay.settings.effectiveForIde
+import com.ashotn.opencode.relay.settings.processEnvironmentVariables
 import com.ashotn.opencode.relay.terminal.ClassicTuiPanel
 import com.ashotn.opencode.relay.terminal.ReworkedTuiPanel
 import com.ashotn.opencode.relay.terminal.TuiPanel
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
@@ -19,6 +21,12 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.awt.BorderLayout
 import java.awt.Graphics
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,6 +64,8 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         }
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
+    private var terminalStartJob: Job? = null
     private var tuiPanel: TuiPanel = createTuiPanel()
     private var activeTuiEngine: TerminalEngine = configuredTuiEngine()
     private val syncScheduled = AtomicBoolean(false)
@@ -65,6 +75,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     private var disposed = false
     private val terminalContent = JPanel(BorderLayout())
     private val sessionsPanel = SessionsPanel(project)
+    private val sessionSync = TuiSessionSync(project, sessionsPanel)
     private val filesPanel = SessionFilesPanel(project)
     private val reviewController = SessionReviewController(project, filesPanel)
     private val reviewPanel = createReviewPanel()
@@ -86,6 +97,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         add(splitPane, BorderLayout.CENTER)
         Disposer.register(plugin, this)
         Disposer.register(this, sessionsPanel)
+        Disposer.register(this, sessionSync)
         Disposer.register(this, filesPanel)
         Disposer.register(this, reviewController)
         sessionsPanel.onSelectionChanged = reviewController::selectSession
@@ -101,7 +113,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
                 if (old.serverEnvironmentVariables != new.serverEnvironmentVariables) {
                     reviewController.selectSession(null)
                     sessionsPanel.reset()
-                    tuiPanel.stop()
+                    stopTerminal()
                     clientExited = false
                 }
                 requestSyncCard()
@@ -120,7 +132,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
 
     fun restartTerminal() {
         if (disposed || project.isDisposed) return
-        tuiPanel.stop()
+        stopTerminal()
         clientExited = false
         requestSyncCard()
     }
@@ -134,6 +146,28 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         }
     }
 
+    private fun startTerminal() {
+        if (terminalStartJob?.isActive == true) return
+        val executablePath = plugin.openCodeInfo?.path ?: return
+        val environment = OpenCodeSettings.getInstance(project).processEnvironmentVariables()
+        terminalStartJob = scope.launch {
+            val bridgeEnvironment = sessionSync.prepare(executablePath, environment)
+            tuiPanel.startIfNeeded(bridgeEnvironment)
+            if (!tuiPanel.isStarted) {
+                clientExited = true
+                sessionSync.stop()
+            }
+            requestSyncCard()
+        }
+    }
+
+    private fun stopTerminal() {
+        terminalStartJob?.cancel()
+        terminalStartJob = null
+        sessionSync.stop()
+        tuiPanel.stop()
+    }
+
     private fun syncCard() {
         if (disposed || project.isDisposed) return
         val settings = OpenCodeSettings.getInstance(project)
@@ -144,10 +178,9 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
             ?.isVisible == true
 
         if (inlineTerminal && !clientExited && !tuiPanel.isStarted && toolWindowVisible) {
-            tuiPanel.startIfNeeded()
-            if (!tuiPanel.isStarted) clientExited = true
+            startTerminal()
         } else if (!inlineTerminal) {
-            tuiPanel.stop()
+            stopTerminal()
         }
 
         if (settings.sessionsSectionVisible || !settings.inlineTerminalEnabled) {
@@ -201,6 +234,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         val configuredEngine = configuredTuiEngine()
         if (configuredEngine == activeTuiEngine) return
 
+        stopTerminal()
         Disposer.dispose(tuiPanel)
         terminalContent.removeAll()
 
@@ -250,6 +284,9 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     private fun createTuiPanel(): TuiPanel {
         val onTerminated = {
             if (!disposed && !project.isDisposed) {
+                terminalStartJob?.cancel()
+                terminalStartJob = null
+                sessionSync.stop()
                 clientExited = true
                 requestSyncCard()
             }
@@ -266,5 +303,6 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     override fun dispose() {
         if (disposed) return
         disposed = true
+        scope.cancel()
     }
 }
