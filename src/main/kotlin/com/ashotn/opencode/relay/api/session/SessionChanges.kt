@@ -11,3 +11,7 @@ data class SessionFileChange(
     val deletions: Int,
     val status: SessionFileStatus,
 )
+
+internal data class SessionTurnAnchor(val latestMessageId: String, val editingMessageId: String?)
+
+internal data class SessionEditingTurn(val anchor: SessionTurnAnchor?, val changes: List<SessionFileChange>)
