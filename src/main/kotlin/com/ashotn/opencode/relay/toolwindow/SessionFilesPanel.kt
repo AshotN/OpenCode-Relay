@@ -5,6 +5,7 @@ import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
 import com.ashotn.opencode.relay.api.session.SessionChangeScope
 import com.ashotn.opencode.relay.api.session.SessionFileChange
+import com.ashotn.opencode.relay.api.session.SessionFileStatus
 import com.ashotn.opencode.relay.api.session.SessionListItem
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
@@ -18,19 +19,26 @@ import com.intellij.icons.AllIcons
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.DoubleClickListener
+import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.ListUiUtil
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +51,8 @@ import kotlinx.coroutines.runInterruptible
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.event.MouseEvent
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
 import javax.swing.DefaultListCellRenderer
 import javax.swing.DefaultListModel
 import javax.swing.JList
@@ -109,8 +119,34 @@ internal class SessionFilesPanel(
             }
         }
 
+    private val jumpToSourceAction = object : DumbAwareAction("Jump to Source", null, AllIcons.Actions.EditSource) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = selectedSource() != null
+        }
+
+        override fun actionPerformed(e: AnActionEvent) {
+            val file = selectedSource() ?: return
+            OpenFileDescriptor(project, file).navigate(true)
+        }
+    }
+
+    private val openDiffAction = object : DumbAwareAction("Open Diff", null, AllIcons.Actions.Diff) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = files.selectedValue?.let { it !in unavailableChanges } == true &&
+                    scope.isActive && requestJob?.isActive != true
+        }
+
+        override fun actionPerformed(e: AnActionEvent) = openSelectedDiff()
+    }
+
     private val toolbar = ActionManager.getInstance()
-        .createActionToolbar("OpenCode.FilesHeader", DefaultActionGroup(refreshAction), true).apply {
+        .createActionToolbar(
+            "OpenCode.FilesHeader", DefaultActionGroup(jumpToSourceAction, openDiffAction, refreshAction), true,
+        ).apply {
             targetComponent = files
         }
 
@@ -153,8 +189,13 @@ internal class SessionFilesPanel(
             }
         }.installOn(files)
 
-        DumbAwareAction.create { openSelectedDiff() }
-            .registerCustomShortcutSet(com.intellij.openapi.actionSystem.CommonShortcuts.ENTER, files, this)
+        files.addListSelectionListener { toolbar.updateActionsAsync() }
+        ListUiUtil.Selection.installSelectionOnRightClick(files)
+        PopupHandler.installPopupMenu(
+            files, DefaultActionGroup(jumpToSourceAction, openDiffAction), ActionPlaces.POPUP,
+        )
+        jumpToSourceAction.registerCustomShortcutSet(CommonShortcuts.getEditSource(), files, this)
+        openDiffAction.registerCustomShortcutSet(CommonShortcuts.ENTER, files, this)
     }
 
     fun selectSession(selected: SessionListItem?) {
@@ -220,6 +261,27 @@ internal class SessionFilesPanel(
                 toolbar.updateActionsAsync()
             }
         }
+    }
+
+    private fun selectedSource(): VirtualFile? {
+        val selected = session ?: return null
+        val change = files.selectedValue ?: return null
+        if (change.status == SessionFileStatus.DELETED) return null
+
+        val directory = LocalFileSystem.getInstance().findFileByPath(selected.directory) ?: return null
+        // Native patch paths are relative to the nearest Git root, not the session directory.
+        val root = generateSequence(directory) { it.parent }.firstOrNull { it.findChild(".git") != null } ?: return null
+       
+        val relative = try {
+            Path.of(change.file)
+        } catch (_: InvalidPathException) {
+            return null
+        }
+
+        val path = root.toNioPath().resolve(relative).normalize()
+        if (relative.isAbsolute || !path.startsWith(root.toNioPath())) return null
+
+        return LocalFileSystem.getInstance().findFileByNioFile(path)?.takeUnless { it.isDirectory }
     }
 
     private fun openSelectedDiff() {
