@@ -128,7 +128,6 @@ internal class SessionInlineDiff(
                     if (relative.isAbsolute || !path.startsWith(root)) return@mapNotNull null
                     val diff = InlineFileDiff.from(change) ?: return@mapNotNull null
                     val file = LocalFileSystem.getInstance().findFileByNioFile(path)
-                    file?.refresh(true, false)
                     (file?.path ?: FileUtil.toSystemIndependentName(path.toString())) to diff
                 }.toMap()
                 ApiResult.Success(turn.anchor to updated)
