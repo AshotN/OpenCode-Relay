@@ -53,6 +53,20 @@ class ManagedServiceClient(
         return discover(registration, directory)
     }
 
+    fun pairBrowser(connection: OpenCodeConnection): ApiResult<URI> {
+        val endpoint = Endpoints.pairBrowser()
+        val response = transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, "{}")
+        return transport.mapJsonObjectResponse(response) { json ->
+            try {
+                val code = json.string("code") ?: error("Missing pairing code")
+                require(Regex("[A-Za-z0-9_-]+").matches(code))
+                ApiResult.Success(connection.url.resolve("/auth/connect/$code"))
+            } catch (_: RuntimeException) {
+                ApiResult.Failure(ApiError.ParseError("Invalid browser pairing response"))
+            }
+        }.withParseContext(endpoint)
+    }
+
     /** Reads native service registration and verifies the API connection. */
     fun discover(registrationFile: Path, directory: String): ApiResult<OpenCodeConnection?> {
         require(Path.of(directory).isAbsolute) { "An explicit absolute project directory is required" }

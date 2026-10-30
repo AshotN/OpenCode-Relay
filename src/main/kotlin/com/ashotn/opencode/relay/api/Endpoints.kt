@@ -8,6 +8,8 @@ import java.nio.charset.StandardCharsets
 internal object Endpoints {
     fun info(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/info")
 
+    fun pairBrowser(): ApiEndpoint = ApiEndpoint(HttpMethod.POST, "/api/pair")
+
     fun events(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/event")
 
     fun relayGuidance(directory: String): ApiEndpoint = ApiEndpoint(

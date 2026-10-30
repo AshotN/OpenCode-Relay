@@ -13,12 +13,8 @@ fun AnActionEvent.isOpenCodeTerminalRunning(action: AnAction): Boolean {
     }
 }
 
-/**
- * Applies the enabled state and the correct [ActionStrings] text/description to this
- * action event's presentation in one call
- */
 fun AnActionEvent.applyStrings(strings: ActionStrings, enabled: Boolean) {
     presentation.isEnabled = enabled
-    presentation.text = if (enabled) strings.text else strings.disabledText
+    presentation.text = strings.text
     presentation.description = if (enabled) strings.description else strings.disabledDescription
 }
