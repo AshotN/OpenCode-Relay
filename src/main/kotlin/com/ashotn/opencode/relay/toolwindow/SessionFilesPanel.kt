@@ -33,6 +33,7 @@ import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.DoubleClickListener
+import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
@@ -40,6 +41,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.ListUiUtil
 import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.components.BorderLayoutPanel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,21 +50,25 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import java.awt.BorderLayout
 import java.awt.Component
+import java.awt.FlowLayout
+import java.awt.Font
 import java.awt.event.MouseEvent
+import java.awt.font.TextAttribute
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import javax.swing.DefaultListCellRenderer
 import javax.swing.DefaultListModel
 import javax.swing.JList
 import javax.swing.JPanel
+import javax.swing.ListCellRenderer
 import javax.swing.ListSelectionModel
+import javax.swing.border.CompoundBorder
 
 internal class SessionFilesPanel(
     private val project: Project,
     private val readConnection: () -> ApiResult<OpenCodeConnection?> = { ManagedServiceClient().readConnection(project) },
-) : JPanel(BorderLayout()), Disposable {
+) : BorderLayoutPanel(), Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private val api = SessionApiClient()
     private var requestJob: Job? = null
@@ -80,30 +86,7 @@ internal class SessionFilesPanel(
         selectionMode = ListSelectionModel.SINGLE_SELECTION
         visibleRowCount = 5
         emptyText.text = "Select a session"
-
-        cellRenderer = object : DefaultListCellRenderer() {
-            override fun getListCellRendererComponent(
-                list: JList<*>,
-                value: Any?,
-                index: Int,
-                isSelected: Boolean,
-                cellHasFocus: Boolean,
-            ): Component {
-                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus)
-                putClientProperty("html.disable", true)
-
-                val change = value as? SessionFileChange
-                text = change?.let { "${it.file.substringAfterLast('/')}  +${it.additions} −${it.deletions}" }.orEmpty()
-                toolTipText = change?.let {
-                    "${it.file} (${it.status.name.lowercase()})" +
-                            if (it in unavailableChanges) " — Historical text unavailable" else ""
-                }
-                isEnabled = change !in unavailableChanges
-                border = JBUI.Borders.empty(4, 8)
-
-                return this
-            }
-        }
+        cellRenderer = SessionFileRenderer(unavailableChanges)
     }
 
     private val refreshAction =
@@ -154,27 +137,14 @@ internal class SessionFilesPanel(
         scopeSelector.accessibleContext.accessibleName = "Recorded changes scope"
         scopeSelector.addActionListener { refresh() }
 
-        add(
-            JPanel(BorderLayout()).apply {
-                add(
-                    JPanel(BorderLayout()).apply {
-                        add(
-                            JBLabel("Files").apply {
-                                font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
-                                foreground = JBUI.CurrentTheme.Label.disabledForeground()
-                                border = JBUI.Borders.empty(4, 8, 2, 4)
-                            },
-                            BorderLayout.WEST,
-                        )
-                        add(toolbar.component, BorderLayout.EAST)
-                    },
-                    BorderLayout.NORTH,
-                )
-                add(scopeSelector, BorderLayout.CENTER)
-            },
-            BorderLayout.NORTH,
-        )
-        add(JBScrollPane(files), BorderLayout.CENTER)
+        val title = JBLabel("Files").apply {
+            font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
+            foreground = JBUI.CurrentTheme.Label.disabledForeground()
+            border = JBUI.Borders.empty(4, 8, 2, 4)
+        }
+        val header = BorderLayoutPanel().addToLeft(title).addToRight(toolbar.component)
+        addToTop(BorderLayoutPanel().addToTop(header).addToCenter(scopeSelector))
+        addToCenter(JBScrollPane(files))
 
         minimumSize = JBUI.size(140, 60)
         preferredSize = JBUI.size(220, 160)
@@ -271,7 +241,7 @@ internal class SessionFilesPanel(
         val directory = LocalFileSystem.getInstance().findFileByPath(selected.directory) ?: return null
         // Native patch paths are relative to the nearest Git root, not the session directory.
         val root = generateSequence(directory) { it.parent }.firstOrNull { it.findChild(".git") != null } ?: return null
-       
+
         val relative = try {
             Path.of(change.file)
         } catch (_: InvalidPathException) {
@@ -325,5 +295,55 @@ internal class SessionFilesPanel(
     override fun dispose() {
         scope.cancel()
         model.clear()
+    }
+}
+
+private class SessionFileRenderer(private val unavailableChanges: Set<SessionFileChange>) :
+    JPanel(FlowLayout(FlowLayout.LEFT, 0, 0).apply { alignOnBaseline = true }), ListCellRenderer<SessionFileChange> {
+
+    private val nameLabel = DefaultListCellRenderer().apply {
+        putClientProperty("html.disable", true)
+        isOpaque = false
+    }
+    private val countsLabel = JBLabel()
+
+    init {
+        add(nameLabel)
+        add(countsLabel)
+    }
+
+    override fun getListCellRendererComponent(
+        list: JList<out SessionFileChange>,
+        value: SessionFileChange?,
+        index: Int,
+        selected: Boolean,
+        hasFocus: Boolean,
+    ): Component {
+        nameLabel.getListCellRendererComponent(
+            list, value?.file?.substringAfterLast('/').orEmpty(), index, selected, hasFocus,
+        )
+        background = nameLabel.background
+        border = CompoundBorder(JBUI.Borders.empty(4, 8), nameLabel.border)
+        nameLabel.border = JBUI.Borders.empty()
+        isEnabled = value !in unavailableChanges
+        nameLabel.isEnabled = isEnabled
+        countsLabel.isEnabled = isEnabled
+        toolTipText = value?.let {
+            "${it.file} (${it.status.name.lowercase()})" +
+                    if (it in unavailableChanges) " — Historical text unavailable" else ""
+        }
+        val nameFont = list.font.deriveFont(if (value?.status == SessionFileStatus.ADDED) Font.PLAIN else Font.BOLD)
+        nameLabel.font = if (value?.status == SessionFileStatus.DELETED) {
+            nameFont.deriveFont(mapOf(TextAttribute.STRIKETHROUGH to TextAttribute.STRIKETHROUGH_ON))
+        } else nameFont
+        if (!selected) nameLabel.foreground = when (value?.status) {
+            SessionFileStatus.ADDED -> JBColor(0x2E7D32, 0x66BB6A)
+            SessionFileStatus.DELETED -> JBColor.RED
+            else -> list.foreground
+        }
+        countsLabel.text = value?.let { "  +${it.additions} −${it.deletions}" }.orEmpty()
+        countsLabel.font = list.font
+        countsLabel.foreground = if (selected) list.selectionForeground else list.foreground
+        return this
     }
 }
