@@ -39,23 +39,19 @@ internal object Endpoints {
         withQuery(sessionDiff(sessionId).path, "from" to from, "to" to to),
     )
 
-    fun sessionUserMessage(sessionId: String, latest: Boolean): ApiEndpoint = ApiEndpoint(
-        HttpMethod.GET,
-        withQuery(
-            "/api/session/${encode(sessionId)}/message",
-            "type" to "user",
-            "order" to if (latest) "desc" else "asc",
-            "limit" to "1",
-        ),
-    )
-
-    fun sessionUserMessages(sessionId: String, cursor: String?, limit: Int): ApiEndpoint {
-        val position = if (cursor == null) "order" to "desc" else "cursor" to cursor
+    fun sessionMessages(
+        sessionId: String,
+        type: String,
+        limit: Int,
+        cursor: String? = null,
+        order: String = "desc",
+    ): ApiEndpoint {
+        val position = if (cursor == null) "order" to order else "cursor" to cursor
         return ApiEndpoint(
             HttpMethod.GET,
             withQuery(
                 "/api/session/${encode(sessionId)}/message",
-                "type" to "user",
+                "type" to type,
                 position,
                 "limit" to limit.toString(),
             ),
