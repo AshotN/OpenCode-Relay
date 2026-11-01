@@ -44,6 +44,7 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
         var autoStartOnStartup: Boolean = false,
         var inlineDiffEnabled: Boolean = true,
         var relayCompanionEnabled: Boolean = true,
+        var relayPromptEnabled: Boolean = true,
         var diffTraceEnabled: Boolean = false,
         var diffTraceHistoryEnabled: Boolean = false,
         var inlineTerminalEnabled: Boolean = true,
@@ -133,6 +134,12 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
             state.relayCompanionEnabled = value
         }
 
+    var relayPromptEnabled: Boolean
+        get() = state.relayPromptEnabled
+        set(value) {
+            state.relayPromptEnabled = value
+        }
+
     var diffTraceEnabled: Boolean
         get() = state.diffTraceEnabled
         set(value) {
@@ -196,6 +203,7 @@ fun OpenCodeSettings.State.toSnapshot(): OpenCodeSettingsSnapshot = OpenCodeSett
     autoStartOnStartup = autoStartOnStartup,
     inlineDiffEnabled = inlineDiffEnabled,
     relayCompanionEnabled = relayCompanionEnabled,
+    relayPromptEnabled = relayPromptEnabled,
     diffTraceEnabled = diffTraceEnabled,
     diffTraceHistoryEnabled = diffTraceHistoryEnabled,
     inlineTerminalEnabled = inlineTerminalEnabled,

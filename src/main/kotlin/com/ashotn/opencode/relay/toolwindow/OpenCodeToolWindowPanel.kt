@@ -116,7 +116,9 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
                     stopTerminal()
                     clientExited = false
                 }
-                if (old.relayCompanionEnabled != new.relayCompanionEnabled) restartTerminal()
+                if (old.relayCompanionEnabled != new.relayCompanionEnabled || old.relayPromptEnabled != new.relayPromptEnabled) {
+                    restartTerminal()
+                }
                 requestSyncCard()
             },
         )

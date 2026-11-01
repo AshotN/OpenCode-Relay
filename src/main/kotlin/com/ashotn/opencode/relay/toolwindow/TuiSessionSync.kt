@@ -63,7 +63,8 @@ internal class TuiSessionSync(
         return try {
             guidanceJob?.cancelAndJoin()
             guidanceJob = null
-            if (!OpenCodeSettings.getInstance(project).relayCompanionEnabled) {
+            val settings = OpenCodeSettings.getInstance(project)
+            if (!settings.relayCompanionEnabled) {
                 stop()
                 setGuidance(null)
                 runInterruptible(Dispatchers.IO) {
@@ -72,7 +73,7 @@ internal class TuiSessionSync(
                 }
                 return emptyMap()
             }
-            val guidance = OpenCodeRelayPromptPlugin.ideGuidance()
+            val guidance = if (settings.relayPromptEnabled) OpenCodeRelayPromptPlugin.ideGuidance() else null
             runInterruptible(Dispatchers.IO) {
                 TuiSessionPlugin.uninstall(OpenCodeProcessEnvironment.tuiConfigDirectory(executablePath, environment))
             }

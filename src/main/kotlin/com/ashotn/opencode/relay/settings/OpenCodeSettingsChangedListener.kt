@@ -15,6 +15,7 @@ data class OpenCodeSettingsSnapshot(
     val autoStartOnStartup: Boolean,
     val inlineDiffEnabled: Boolean,
     val relayCompanionEnabled: Boolean,
+    val relayPromptEnabled: Boolean,
     val diffTraceEnabled: Boolean,
     val diffTraceHistoryEnabled: Boolean,
     val inlineTerminalEnabled: Boolean,

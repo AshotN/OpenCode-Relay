@@ -15,6 +15,7 @@ import com.intellij.openapi.ui.DialogPanel
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.HyperlinkLabel
 import com.intellij.ui.ToolbarDecorator
+import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.dsl.builder.*
 import com.intellij.ui.table.TableView
 import com.intellij.util.ui.ColumnInfo
@@ -27,6 +28,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
     private var executablePath = ""
     private var inlineDiffEnabled = true
     private var relayCompanionEnabled = true
+    private var relayPromptEnabled = true
     private var inlineTerminalEnabled = true
     private var terminalEngine = OpenCodeSettings.TerminalEngine.CLASSIC
     internal lateinit var executablePathField: TextFieldWithBrowseButton
@@ -92,10 +94,17 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
             }
             // Unported settings are read-only: Apply must not overwrite their saved values.
             group("Relay Companion") {
+                lateinit var companion: Cell<JBCheckBox>
                 row {
-                    checkBox("Enable Relay companion")
+                    companion = checkBox("Enable Relay companion")
                         .bindSelected(::relayCompanionEnabled)
-                        .comment("Session synchronization and project prompt guidance, including terminal/SSH continuation. Applied on embedded client start.")
+                        .comment("Session synchronization and optional prompt guidance, including terminal/SSH continuation. Applied on embedded client start.")
+                }
+                row {
+                    checkBox("Inject JetBrains prompt guidance")
+                        .bindSelected(::relayPromptEnabled)
+                        .enabledIf(companion.selected)
+                        .comment("Adds IDE/version and clickable file-link instructions. Requires the Relay companion; applied on embedded client start.")
                 }
                 row {
                     checkBox("Show JetBrains MCP availability warning")
@@ -179,6 +188,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
         settings.serverEnvironmentVariables = newEnvironment
         settings.inlineDiffEnabled = inlineDiffEnabled
         settings.relayCompanionEnabled = relayCompanionEnabled
+        settings.relayPromptEnabled = relayPromptEnabled
         settings.inlineTerminalEnabled = inlineTerminalEnabled
         settings.terminalEngine = terminalEngine
         resolution?.let(plugin::setExecutableResolutionState)
@@ -206,6 +216,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
         executablePath = settings.executablePath
         inlineDiffEnabled = settings.inlineDiffEnabled
         relayCompanionEnabled = settings.relayCompanionEnabled
+        relayPromptEnabled = settings.relayPromptEnabled
         inlineTerminalEnabled = settings.inlineTerminalEnabled
         terminalEngine = settings.terminalEngine
         if (::environmentModel.isInitialized) environmentModel.setItems(settings.serverEnvironmentVariables)
