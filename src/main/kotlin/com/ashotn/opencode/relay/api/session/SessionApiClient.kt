@@ -19,6 +19,7 @@ import com.ashotn.opencode.relay.util.getStringOrNull
 import com.ashotn.opencode.relay.util.pathsEqual
 import com.ashotn.opencode.relay.util.toAbsolutePath
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import java.time.Duration
 
@@ -110,6 +111,36 @@ class SessionApiClient(
         return fetchChanges(connection, endpoint)
     }
 
+    internal fun fetchSessionChangedFiles(
+        connection: OpenCodeConnection,
+        sessionId: String,
+    ): ApiResult<Map<String, Set<String>?>> {
+        val files = mutableMapOf<String, Set<String>?>()
+        var cursor: String? = null
+        do {
+            val endpoint = Endpoints.sessionMessages(sessionId, "assistant", 50, cursor)
+            val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
+            val result = parseResponse(response, endpoint, "Invalid assistant snapshot files") { envelope ->
+                val data = envelope.getAsJsonArray("data") ?: error("Missing assistant messages")
+                require(data.size() <= 50)
+                val pageFiles = data.associate { element ->
+                    val message = element.asJsonObject
+                    require(message.requiredString("type") == "assistant")
+                    val id = message.requiredString("id").also { require(it.isNotBlank()) }
+                    id to message.get("snapshot")?.asJsonObject?.get("files").snapshotFilePaths()
+                }
+                pageFiles to envelope.nextMessageCursor(cursor)
+            }
+            val (pageFiles, next) = when (result) {
+                is ApiResult.Failure -> return result
+                is ApiResult.Success -> result.value
+            }
+            files.putAll(pageFiles)
+            cursor = next
+        } while (cursor != null)
+        return ApiResult.Success(files)
+    }
+
     internal fun fetchLatestEditingTurn(
         connection: OpenCodeConnection,
         sessionId: String,
@@ -168,7 +199,7 @@ class SessionApiClient(
         cursor: String?,
         limit: Int,
     ): ApiResult<UserMessagePage> {
-        val endpoint = Endpoints.sessionUserMessages(sessionId, cursor, limit)
+        val endpoint = Endpoints.sessionMessages(sessionId, "user", limit, cursor)
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
         return parseResponse(response, endpoint, "Invalid user message page") { envelope ->
             val data = envelope.getAsJsonArray("data") ?: error("Missing message data")
@@ -178,10 +209,7 @@ class SessionApiClient(
                 require(message.requiredString("type") == "user")
                 message.requiredString("id").also { require(it.isNotBlank()) }
             }
-            val pagination = envelope.getAsJsonObject("cursor") ?: error("Missing message cursor")
-            val next = if (pagination.has("next")) pagination.requiredString("next") else null
-            if (next != null) require(next.isNotBlank() && next != cursor)
-            UserMessagePage(ids, next)
+            UserMessagePage(ids, envelope.nextMessageCursor(cursor))
         }
     }
 
@@ -215,7 +243,7 @@ class SessionApiClient(
         sessionId: String,
         latest: Boolean,
     ): ApiResult<String?> {
-        val endpoint = Endpoints.sessionUserMessage(sessionId, latest)
+        val endpoint = Endpoints.sessionMessages(sessionId, "user", 1, order = if (latest) "desc" else "asc")
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
         return parseResponse(response, endpoint, "Invalid user message anchor") { envelope ->
             val data = envelope.getAsJsonArray("data") ?: error("Missing message data")
@@ -243,6 +271,13 @@ class SessionApiClient(
                 ApiResult.Failure(ApiError.ParseError(errorMessage))
             }
         }.withParseContext(endpoint)
+    }
+
+    private fun JsonObject.nextMessageCursor(current: String?): String? {
+        val pagination = getAsJsonObject("cursor") ?: error("Missing message cursor")
+        val next = pagination.get("next") ?: return null
+        if (next.isJsonNull) return null
+        return pagination.requiredString("next").also { require(it.isNotBlank() && it != current) }
     }
 
     private fun JsonObject.requiredString(name: String): String {
@@ -452,7 +487,7 @@ class SessionApiClient(
         else -> next
     }
 
-    private fun com.google.gson.JsonElement?.asJsonObjectOrNull(): JsonObject? =
+    private fun JsonElement?.asJsonObjectOrNull(): JsonObject? =
         this?.takeIf { it.isJsonObject }?.asJsonObject
 
     fun fetchSessionHierarchy(port: Int): ApiResult<List<Session>> {
@@ -560,3 +595,8 @@ class SessionApiClient(
     }
 
 }
+
+internal fun JsonElement?.snapshotFilePaths(): Set<String>? = this?.asJsonArray?.map { path ->
+    require(path.isJsonPrimitive && path.asJsonPrimitive.isString && path.asString.isNotBlank())
+    path.asString
+}?.toSet()

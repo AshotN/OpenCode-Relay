@@ -1,22 +1,14 @@
 package com.ashotn.opencode.relay.toolwindow
 
-import com.ashotn.opencode.relay.api.service.ManagedServiceClient
-import com.ashotn.opencode.relay.api.service.OpenCodeConnection
-import com.ashotn.opencode.relay.api.session.SessionApiClient
 import com.ashotn.opencode.relay.api.session.SessionChangeScope
 import com.ashotn.opencode.relay.api.session.SessionFileChange
 import com.ashotn.opencode.relay.api.session.SessionFileStatus
 import com.ashotn.opencode.relay.api.session.SessionListItem
-import com.ashotn.opencode.relay.api.transport.ApiError
-import com.ashotn.opencode.relay.api.transport.ApiResult
-import com.ashotn.opencode.relay.api.transport.flatMap
-import com.ashotn.opencode.relay.util.showNotification
 import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.editor.DiffEditorTabFilesManager
 import com.intellij.diff.editor.SimpleDiffVirtualFile
 import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.icons.AllIcons
-import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
@@ -32,6 +24,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.DoubleClickListener
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
@@ -65,18 +58,17 @@ import javax.swing.ListCellRenderer
 import javax.swing.ListSelectionModel
 import javax.swing.border.CompoundBorder
 
-internal class SessionFilesPanel(
-    private val project: Project,
-    private val readConnection: () -> ApiResult<OpenCodeConnection?> = { ManagedServiceClient().readConnection(project) },
-) : BorderLayoutPanel(), Disposable {
+internal class SessionFilesPanel(private val project: Project) : BorderLayoutPanel(), Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
-    private val api = SessionApiClient()
-    private var requestJob: Job? = null
+    private var diffJob: Job? = null
     private var session: SessionListItem? = null
-    var onRefreshRequested: () -> Unit = ::refresh
+
+    private var loading = false
+    var onRefreshRequested: () -> Unit = {}
+    var onScopeChanged: () -> Unit = {}
 
     private val scopeSelector = ComboBox(arrayOf("Whole session", "Latest turn"))
-    private val changeScope: SessionChangeScope
+    val changeScope: SessionChangeScope
         get() = if (scopeSelector.selectedIndex == 0) SessionChangeScope.WHOLE_SESSION else SessionChangeScope.LATEST_TURN
 
     private val model = DefaultListModel<SessionFileChange>()
@@ -94,11 +86,14 @@ internal class SessionFilesPanel(
             override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
             override fun update(e: AnActionEvent) {
-                e.presentation.isEnabled = session != null && scope.isActive && requestJob?.isActive != true
+                e.presentation.icon = if (loading) AnimatedIcon.Default.INSTANCE else AllIcons.Actions.Refresh
+                e.presentation.disabledIcon = if (loading) AnimatedIcon.Default.INSTANCE else null
+                e.presentation.description = if (loading) "Refreshing recorded changes…" else "Refresh recorded changes"
+                e.presentation.isEnabled = session != null && scope.isActive && !loading && diffJob?.isActive != true
             }
 
             override fun actionPerformed(e: AnActionEvent) {
-                if (requestJob?.isActive != true) onRefreshRequested()
+                if (!loading && diffJob?.isActive != true) onRefreshRequested()
             }
         }
 
@@ -120,7 +115,7 @@ internal class SessionFilesPanel(
 
         override fun update(e: AnActionEvent) {
             e.presentation.isEnabled = files.selectedValue?.let { it !in unavailableChanges } == true &&
-                    scope.isActive && requestJob?.isActive != true
+                    scope.isActive && !loading && diffJob?.isActive != true
         }
 
         override fun actionPerformed(e: AnActionEvent) = openSelectedDiff()
@@ -135,7 +130,11 @@ internal class SessionFilesPanel(
 
     init {
         scopeSelector.accessibleContext.accessibleName = "Recorded changes scope"
-        scopeSelector.addActionListener { refresh() }
+        scopeSelector.addActionListener {
+            model.clear()
+            unavailableChanges.clear()
+            onScopeChanged()
+        }
 
         val title = JBLabel("Files").apply {
             font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
@@ -172,65 +171,44 @@ internal class SessionFilesPanel(
         if (session?.id == selected?.id && session?.directory == selected?.directory) return
 
         session = selected
-        requestJob?.cancel()
-        refreshUI()
-    }
-
-    suspend fun awaitRefresh() {
-        requestJob?.join()
-    }
-
-    private fun refreshUI() {
+        diffJob?.cancel()
+        loading = false
         model.clear()
         unavailableChanges.clear()
         files.emptyText.text = if (session == null) "Select a session" else "Loading recorded changes…"
         toolbar.updateActionsAsync()
     }
 
-    fun refresh() {
-        val selected = session ?: return
-        requestJob?.cancel()
-        refreshUI()
+    fun showLoading() {
+        diffJob?.cancel()
+        loading = true
+        files.emptyText.text = "Loading recorded changes…"
+        toolbar.updateActionsAsync()
+    }
 
-        if (project.isDisposed || !scope.isActive) {
-            return
+    suspend fun awaitDiff() {
+        diffJob?.join()
+    }
+
+    fun showChanges(changes: List<SessionFileChange>) {
+        if (model.elements().toList() != changes) {
+            val selected = files.selectedValue?.file
+            model.clear()
+            model.addAll(changes)
+            files.selectedIndex = changes.indexOfFirst { it.file == selected }
         }
+        unavailableChanges.retainAll(changes.toSet())
+        loading = false
+        files.emptyText.text = "No recorded changes"
+        toolbar.updateActionsAsync()
+    }
 
-        val selectedScope = changeScope
-        requestJob = scope.launch {
-            toolbar.updateActionsAsync()
-
-            try {
-                val result = runInterruptible(Dispatchers.IO) {
-                    readConnection().flatMap { connection ->
-                        if (connection == null) ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
-                        else api.fetchSessionChanges(connection, selected.id, selectedScope)
-                    }
-                }
-
-                if (project.isDisposed) return@launch
-
-                when (result) {
-                    is ApiResult.Success -> {
-                        model.addAll(result.value)
-                        files.emptyText.text = "No recorded changes"
-                    }
-
-                    is ApiResult.Failure -> {
-                        files.emptyText.text = "Changes unavailable. Refresh to retry."
-                        val message = when (val error = result.error) {
-                            is ApiError.HttpError -> "Changes refresh failed (HTTP ${error.statusCode})."
-                            is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
-                            is ApiError.ParseError -> "Changes refresh failed: invalid native response."
-                        }
-
-                        project.showNotification("Failed to refresh files", message, NotificationType.ERROR)
-                    }
-                }
-            } finally {
-                toolbar.updateActionsAsync()
-            }
-        }
+    fun showUnavailable() {
+        model.clear()
+        unavailableChanges.clear()
+        loading = false
+        files.emptyText.text = "Changes unavailable. Refresh to retry."
+        toolbar.updateActionsAsync()
     }
 
     private fun selectedSource(): VirtualFile? {
@@ -258,10 +236,10 @@ internal class SessionFilesPanel(
         val selected = session ?: return
         val change = files.selectedValue ?: return
         if (change in unavailableChanges) return
-        if (project.isDisposed || !scope.isActive || requestJob?.isActive == true) return
+        if (project.isDisposed || !scope.isActive || loading || diffJob?.isActive == true) return
 
         val scopeLabel = scopeSelector.selectedItem as String
-        requestJob = scope.launch {
+        diffJob = scope.launch {
             toolbar.updateActionsAsync()
 
             try {
