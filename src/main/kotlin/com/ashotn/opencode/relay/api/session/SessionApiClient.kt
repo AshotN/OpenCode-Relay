@@ -73,6 +73,18 @@ class SessionApiClient(
         }
     }
 
+    fun listActiveSessions(connection: OpenCodeConnection): ApiResult<Set<String>> {
+        val endpoint = Endpoints.activeSessions()
+        val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
+        return parseResponse(response, endpoint, "Invalid active session data") { envelope ->
+            val data = envelope.getAsJsonObject("data") ?: error("Missing active sessions")
+            data.entrySet().map { (id, value) ->
+                require(id.isNotBlank() && value.asJsonObject.requiredString("type") == "running")
+                id
+            }.toSet()
+        }
+    }
+
     fun renameSession(connection: OpenCodeConnection, sessionId: String, title: String): ApiResult<Unit> {
         val endpoint = Endpoints.renameSession(sessionId)
         val payload = JsonObject().apply { addProperty("title", title) }

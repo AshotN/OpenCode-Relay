@@ -14,11 +14,13 @@ import com.ashotn.opencode.relay.api.session.SessionListItem
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.flatMap
+import com.ashotn.opencode.relay.api.transport.map
 import com.ashotn.opencode.relay.core.session.PendingSessionSelection
+import com.ashotn.opencode.relay.util.getStringOrNull
 import com.ashotn.opencode.relay.util.showNotification
+import com.intellij.icons.AllIcons
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
-import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionToolbar
@@ -31,15 +33,19 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.ui.AnimatedIcon
+import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.ListUiUtil
 import com.intellij.util.ui.UIUtil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -49,6 +55,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.awt.BorderLayout
+import java.awt.Color
 import java.awt.Component
 import javax.swing.DefaultListCellRenderer
 import javax.swing.DefaultListModel
@@ -66,6 +73,7 @@ internal class SessionsPanel(
         selectionMode = ListSelectionModel.SINGLE_SELECTION
         visibleRowCount = 5
         emptyText.text = "No sessions for this directory"
+        putClientProperty(AnimatedIcon.ANIMATION_IN_RENDERER_ALLOWED, true)
         cellRenderer = object : DefaultListCellRenderer() {
             override fun getListCellRendererComponent(
                 list: JList<*>, value: Any?, index: Int, isSelected: Boolean, cellHasFocus: Boolean,
@@ -75,6 +83,18 @@ internal class SessionsPanel(
                 val session = value as? SessionListItem
                 text = session?.displayTitle.orEmpty()
                 toolTipText = session?.id
+                icon = if (session?.isRunning == true) AnimatedIcon.Default.INSTANCE else EmptyIcon.ICON_16
+                if (!isSelected && session?.isRunning == true) {
+                    foreground = JBColor(Color(0x1565C0), Color(0x90CAF9))
+                }
+                getAccessibleContext().apply {
+                    accessibleName = text
+                    accessibleDescription = when (session?.isRunning) {
+                        true -> "Running"
+                        false -> "Inactive"
+                        null -> "Activity unavailable"
+                    }
+                }
                 font = font.deriveFont(java.awt.Font.BOLD)
                 border = JBUI.Borders.empty(4, 8)
                 return this
@@ -168,13 +188,31 @@ internal class SessionsPanel(
 
     fun setAreaVisible(visible: Boolean) {
         if (!visible) return
-        if (eventJob == null) eventJob = scope.launch {
+        if (eventJob == null) eventJob = scope.launch(start = CoroutineStart.UNDISPATCHED) subscription@ {
             events.collect { event ->
                 if (event.type == "server.connected" ||
                     event.type == "session.created" && event.directory == project.basePath
                 ) {
-                    requestJob?.join()
-                    refresh()
+                    if (event.type == "server.connected") {
+                        clearActivity()
+                    }
+                    val pendingRequest = requestJob
+                    this@subscription.launch {
+                        pendingRequest?.join()
+                        refresh()
+                    }
+                } else if (event.directory == null || event.directory == project.basePath) {
+                    val running = when (event.type) {
+                        "session.execution.started" -> true
+                        "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted" -> false
+                        else -> return@collect
+                    }
+                    val id = event.data.getStringOrNull("sessionID") ?: return@collect
+                    model.elements().asSequence().firstOrNull { it.id == id }?.apply {
+                        isRunning = running
+                        activityUpdatedAt = System.nanoTime()
+                    }
+                    sessions.repaint()
                 }
             }
         }
@@ -183,6 +221,8 @@ internal class SessionsPanel(
 
     fun reset() {
         requestJob?.cancel()
+        eventJob?.cancel()
+        eventJob = null
         cancelPendingSelection()
         initialLoadAttempted = false
         model.clear()
@@ -224,12 +264,36 @@ internal class SessionsPanel(
     }
 
     private suspend fun loadSessions(initialLoad: Boolean = false) {
-        val result = executeApiRequest("Unable to read project sessions", api::listSessions)
+        val result = executeApiRequest("Unable to read project sessions") { connection ->
+            api.listSessions(connection).map { connection to it }
+        }
         if (project.isDisposed) return
+        if (result is ApiResult.Failure) clearActivity()
         // Native may still be starting; server.connected will trigger the next read.
         val waitingForService = initialLoad && result is ApiResult.Failure && result.error is ApiError.NetworkError
-        if (!waitingForService) showSessions(result)
+        if (!waitingForService) showSessions(result.map { it.second })
+        if (result is ApiResult.Success) {
+            val requestedAt = System.nanoTime()
+            val activity = runInterruptible(Dispatchers.IO) { api.listActiveSessions(result.value.first) }
+            if (activity is ApiResult.Success) {
+                model.elements().asSequence().forEach {
+                    if (it.activityUpdatedAt < requestedAt) {
+                        it.isRunning = it.id in activity.value
+                        it.activityUpdatedAt = requestedAt
+                    }
+                }
+                sessions.repaint()
+            }
+        }
         toolbar.updateActionsAsync()
+    }
+
+    private fun clearActivity() {
+        model.elements().asSequence().forEach {
+            it.isRunning = null
+            it.activityUpdatedAt = System.nanoTime()
+        }
+        sessions.repaint()
     }
 
     fun createSession() {

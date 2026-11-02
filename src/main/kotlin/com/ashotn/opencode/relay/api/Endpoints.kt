@@ -27,6 +27,8 @@ internal object Endpoints {
 
     fun createSession(): ApiEndpoint = ApiEndpoint(HttpMethod.POST, "/api/session")
 
+    fun activeSessions(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/session/active")
+
     fun renameSession(sessionId: String): ApiEndpoint = ApiEndpoint(
         HttpMethod.PATCH,
         "/api/session/${URLEncoder.encode(sessionId, StandardCharsets.UTF_8).replace("+", "%20")}",

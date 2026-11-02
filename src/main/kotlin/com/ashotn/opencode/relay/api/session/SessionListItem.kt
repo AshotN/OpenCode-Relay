@@ -4,6 +4,8 @@ data class SessionListItem(
     val id: String,
     val title: String?,
     val directory: String,
+    var isRunning: Boolean? = null,
 ) {
+    internal var activityUpdatedAt = Long.MIN_VALUE
     val displayTitle: String get() = title?.takeIf { it.isNotBlank() } ?: id
 }
