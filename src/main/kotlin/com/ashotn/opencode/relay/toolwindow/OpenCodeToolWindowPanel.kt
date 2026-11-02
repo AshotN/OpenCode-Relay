@@ -76,6 +76,8 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     private val terminalContent = JPanel(BorderLayout())
     private val sessionsPanel = SessionsPanel(project)
     private val sessionSync = TuiSessionSync(project, sessionsPanel)
+    private val jetBrainsMcpBanner = JetBrainsMcpBanner(project)
+    private val jetBrainsMcpController = JetBrainsMcpController(project, jetBrainsMcpBanner)
     private val filesPanel = SessionFilesPanel(project)
     private val reviewController = SessionReviewController(project, filesPanel)
     private val reviewPanel = createReviewPanel()
@@ -94,10 +96,13 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     }
 
     init {
+        add(jetBrainsMcpBanner, BorderLayout.NORTH)
         add(splitPane, BorderLayout.CENTER)
         Disposer.register(plugin, this)
         Disposer.register(this, sessionsPanel)
         Disposer.register(this, sessionSync)
+        Disposer.register(this, jetBrainsMcpBanner)
+        Disposer.register(this, jetBrainsMcpController)
         Disposer.register(this, filesPanel)
         Disposer.register(this, reviewController)
         sessionsPanel.onSelectionChanged = reviewController::selectSession
@@ -126,7 +131,10 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
             ToolWindowManagerListener.TOPIC,
             object : ToolWindowManagerListener {
                 override fun toolWindowShown(toolWindow: ToolWindow) {
-                    if (toolWindow.id == TOOL_WINDOW_ID) requestSyncCard()
+                    if (toolWindow.id == TOOL_WINDOW_ID) {
+                        jetBrainsMcpController.refresh()
+                        requestSyncCard()
+                    }
                 }
             },
         )

@@ -12,6 +12,14 @@ internal object Endpoints {
 
     fun events(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/event")
 
+    fun config(directory: String): ApiEndpoint = ApiEndpoint(
+        HttpMethod.GET, withQuery("/api/config", "location[directory]" to directory),
+    )
+
+    fun clientMcp(directory: String): ApiEndpoint = ApiEndpoint(
+        HttpMethod.GET, withQuery("/api/experimental/client-mcp", "location[directory]" to directory, "name" to "relay_jetbrains"),
+    )
+
     fun relayGuidance(directory: String): ApiEndpoint = ApiEndpoint(
         HttpMethod.POST,
         withQuery("/api/rpc/opencode-relay/setGuidance", "location[directory]" to directory),

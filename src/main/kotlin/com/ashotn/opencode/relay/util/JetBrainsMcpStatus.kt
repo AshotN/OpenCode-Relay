@@ -38,9 +38,10 @@ object JetBrainsMcpDetector {
 
             JetBrainsMcpStatus.Available(
                 enabled = true,
-                port = port,
+                port = serviceClass.getMethod("getPort").invoke(service) as Int,
                 sseUrl = serviceClass.getMethod("getServerSseUrl").invoke(service) as? String,
-                streamUrl = serviceClass.getMethod("getServerStreamUrl").invoke(service) as? String,
+                streamUrl = serviceClass.methods.firstOrNull { it.name == "getServerStreamUrl" }
+                    ?.invoke(service) as? String,
             )
         }.getOrDefault(JetBrainsMcpStatus.Unknown)
     }

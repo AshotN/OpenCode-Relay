@@ -16,13 +16,13 @@ data class OpenCodeSettingsSnapshot(
     val inlineDiffEnabled: Boolean,
     val relayCompanionEnabled: Boolean,
     val relayPromptEnabled: Boolean,
+    val autoConnectJetBrainsMcp: Boolean,
     val diffTraceEnabled: Boolean,
     val diffTraceHistoryEnabled: Boolean,
     val inlineTerminalEnabled: Boolean,
     val sessionsSectionVisible: Boolean,
     val terminalEngine: OpenCodeSettings.TerminalEngine,
     val braveModeEnabled: Boolean,
-    val jetBrainsMcpWarningEnabled: Boolean,
 )
 
 fun interface OpenCodeSettingsChangedListener {

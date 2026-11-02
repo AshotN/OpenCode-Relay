@@ -45,13 +45,13 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
         var inlineDiffEnabled: Boolean = true,
         var relayCompanionEnabled: Boolean = true,
         var relayPromptEnabled: Boolean = true,
+        var autoConnectJetBrainsMcp: Boolean = true,
         var diffTraceEnabled: Boolean = false,
         var diffTraceHistoryEnabled: Boolean = false,
         var inlineTerminalEnabled: Boolean = true,
         var sessionsSectionVisible: Boolean = true,
         var terminalEngine: TerminalEngine = TerminalEngine.CLASSIC,
         var braveModeEnabled: Boolean = false,
-        var jetBrainsMcpWarningEnabled: Boolean = true,
     )
 
     private var state = State()
@@ -146,6 +146,12 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
             state.diffTraceEnabled = value
         }
 
+    var autoConnectJetBrainsMcp: Boolean
+        get() = state.autoConnectJetBrainsMcp
+        set(value) {
+            state.autoConnectJetBrainsMcp = value
+        }
+
     var diffTraceHistoryEnabled: Boolean
         get() = state.diffTraceHistoryEnabled
         set(value) {
@@ -176,12 +182,6 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
             state.braveModeEnabled = value
         }
 
-    var jetBrainsMcpWarningEnabled: Boolean
-        get() = state.jetBrainsMcpWarningEnabled
-        set(value) {
-            state.jetBrainsMcpWarningEnabled = value
-        }
-
 }
 
 fun OpenCodeSettings.State.deepCopy(): OpenCodeSettings.State = copy(
@@ -204,13 +204,13 @@ fun OpenCodeSettings.State.toSnapshot(): OpenCodeSettingsSnapshot = OpenCodeSett
     inlineDiffEnabled = inlineDiffEnabled,
     relayCompanionEnabled = relayCompanionEnabled,
     relayPromptEnabled = relayPromptEnabled,
+    autoConnectJetBrainsMcp = autoConnectJetBrainsMcp,
     diffTraceEnabled = diffTraceEnabled,
     diffTraceHistoryEnabled = diffTraceHistoryEnabled,
     inlineTerminalEnabled = inlineTerminalEnabled,
     sessionsSectionVisible = sessionsSectionVisible,
     terminalEngine = terminalEngine,
     braveModeEnabled = braveModeEnabled,
-    jetBrainsMcpWarningEnabled = jetBrainsMcpWarningEnabled,
 )
 
 fun OpenCodeSettings.processEnvironmentVariables(overrides: Map<String, String> = emptyMap()): Map<String, String> =

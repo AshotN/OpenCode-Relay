@@ -29,6 +29,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
     private var inlineDiffEnabled = true
     private var relayCompanionEnabled = true
     private var relayPromptEnabled = true
+    private var autoConnectJetBrainsMcp = true
     private var inlineTerminalEnabled = true
     private var terminalEngine = OpenCodeSettings.TerminalEngine.CLASSIC
     internal lateinit var executablePathField: TextFieldWithBrowseButton
@@ -106,11 +107,12 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
                         .enabledIf(companion.selected)
                         .comment("Adds IDE/version and clickable file-link instructions. Requires the Relay companion; applied on embedded client start.")
                 }
+            }
+            group("JetBrains MCP") {
                 row {
-                    checkBox("Show JetBrains MCP availability warning")
-                        .bindSelected({ settings.jetBrainsMcpWarningEnabled }, {})
-                        .enabled(false)
-                        .comment("Awaiting V2 support. Saved value retained.")
+                    checkBox("Automatically connect JetBrains MCP")
+                        .bindSelected(::autoConnectJetBrainsMcp)
+                        .comment("Connects this IDE to the local OpenCode service without editing OpenCode configuration. Requires JetBrains MCP Server with Streamable HTTP enabled.")
                 }
             }
             group("Terminal") {
@@ -189,6 +191,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
         settings.inlineDiffEnabled = inlineDiffEnabled
         settings.relayCompanionEnabled = relayCompanionEnabled
         settings.relayPromptEnabled = relayPromptEnabled
+        settings.autoConnectJetBrainsMcp = autoConnectJetBrainsMcp
         settings.inlineTerminalEnabled = inlineTerminalEnabled
         settings.terminalEngine = terminalEngine
         resolution?.let(plugin::setExecutableResolutionState)
@@ -217,6 +220,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
         inlineDiffEnabled = settings.inlineDiffEnabled
         relayCompanionEnabled = settings.relayCompanionEnabled
         relayPromptEnabled = settings.relayPromptEnabled
+        autoConnectJetBrainsMcp = settings.autoConnectJetBrainsMcp
         inlineTerminalEnabled = settings.inlineTerminalEnabled
         terminalEngine = settings.terminalEngine
         if (::environmentModel.isInitialized) environmentModel.setItems(settings.serverEnvironmentVariables)
