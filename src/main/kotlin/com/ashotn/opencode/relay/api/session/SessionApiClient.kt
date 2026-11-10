@@ -172,35 +172,6 @@ class SessionApiClient(
         return fetchChanges(connection, endpoint)
     }
 
-    internal fun fetchSessionChangedFiles(
-        connection: OpenCodeConnection,
-        sessionId: String,
-    ): ApiResult<Map<String, Set<String>?>> {
-        val files = mutableMapOf<String, Set<String>?>()
-        var cursor: String? = null
-        do {
-            val endpoint = Endpoints.sessionMessages(sessionId, "assistant", 50, cursor)
-            val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
-            val result = parseResponse(response, endpoint, "Invalid assistant snapshot files") { envelope ->
-                val data = envelope.getAsJsonArray("data") ?: error("Missing assistant messages")
-                val pageFiles = data.associate { element ->
-                    val message = element.asJsonObject
-                    require(message.requiredString("type") == "assistant")
-                    val id = message.requiredString("id").also { require(it.isNotBlank()) }
-                    id to message.get("snapshot")?.asJsonObject?.get("files").snapshotFilePaths()
-                }
-                pageFiles to envelope.nextMessageCursor(cursor)
-            }
-            val (pageFiles, next) = when (result) {
-                is ApiResult.Failure -> return result
-                is ApiResult.Success -> result.value
-            }
-            files.putAll(pageFiles)
-            cursor = next
-        } while (cursor != null)
-        return ApiResult.Success(files)
-    }
-
     internal fun fetchLatestEditingTurn(
         connection: OpenCodeConnection,
         sessionId: String,
@@ -653,8 +624,3 @@ class SessionApiClient(
     }
 
 }
-
-internal fun JsonElement?.snapshotFilePaths(): Set<String>? = this?.asJsonArray?.map { path ->
-    require(path.isJsonPrimitive && path.asJsonPrimitive.isString && path.asString.isNotBlank())
-    path.asString
-}?.toSet()

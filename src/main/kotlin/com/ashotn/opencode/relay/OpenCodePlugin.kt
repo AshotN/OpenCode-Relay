@@ -5,9 +5,7 @@ import com.ashotn.opencode.relay.settings.processEnvironmentVariables
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
-import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
-import java.util.concurrent.CopyOnWriteArrayList
 
 @Service(Service.Level.PROJECT)
 class OpenCodePlugin(private val project: Project) : Disposable {
@@ -16,16 +14,6 @@ class OpenCodePlugin(private val project: Project) : Disposable {
     private var disposed = false
 
     private fun isInactive(): Boolean = disposed || project.isDisposed
-
-    // --- Listeners ---
-
-    private val listeners = CopyOnWriteArrayList<ServerStateListener>()
-
-    fun addListener(listener: ServerStateListener) = listeners.add(listener)
-    fun removeListener(listener: ServerStateListener) = listeners.remove(listener)
-
-    // shortcut: V1 actions stay disconnected until their V2 API replacements are implemented.
-    val serverState: ServerState = ServerState.STOPPED
 
     // --- Resolved executable info ---
 
@@ -89,20 +77,13 @@ class OpenCodePlugin(private val project: Project) : Disposable {
         }
     }
 
-    fun reportAuthenticationRequired() {
-        log.warn("A disconnected V1 API client reported an authentication failure")
-    }
-
     // --- Disposable ---
 
     override fun dispose() {
         disposed = true
-        listeners.clear()
     }
 
     companion object {
-        private val log = logger<OpenCodePlugin>()
-
         fun getInstance(project: Project): OpenCodePlugin =
             project.getService(OpenCodePlugin::class.java)
     }

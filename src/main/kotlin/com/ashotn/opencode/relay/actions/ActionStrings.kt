@@ -15,11 +15,6 @@ enum class ActionStrings(
         description = "Open the OpenCode web UI in your browser",
         disabledDescription = "Open the OpenCode web UI in your browser",
     ),
-    STOP_SERVER(
-        text = "Stop OpenCode",
-        description = "Stop the OpenCode server",
-        disabledDescription = "Stop is available only when OpenCode was launched by this plugin",
-    ),
     NEW_SESSION(
         text = "New Session",
         description = "Create a new session",
@@ -59,11 +54,6 @@ enum class ActionStrings(
         text = "Reset OpenCode Relay",
         description = "Disconnect from the server, reset all plugin state, and reconnect",
         disabledDescription = "Reset is only available when OpenCode is running or starting",
-    ),
-    MCP_SERVERS(
-        text = "MCP Servers",
-        description = "View and toggle MCP server connections",
-        disabledDescription = "OpenCode must be running to manage MCP servers",
     ),
     DELETE_SESSION(
         text = "Delete Session",

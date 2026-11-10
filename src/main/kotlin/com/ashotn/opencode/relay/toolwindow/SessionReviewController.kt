@@ -5,13 +5,10 @@ import com.ashotn.opencode.relay.api.event.OpenCodeEventService
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
-import com.ashotn.opencode.relay.api.session.SessionChangeScope
 import com.ashotn.opencode.relay.api.session.SessionListItem
-import com.ashotn.opencode.relay.api.session.snapshotFilePaths
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.flatMap
-import com.ashotn.opencode.relay.api.transport.map
 import com.ashotn.opencode.relay.util.getStringOrNull
 import com.ashotn.opencode.relay.util.showNotification
 import com.intellij.notification.NotificationType
@@ -49,17 +46,11 @@ internal class SessionReviewController(
     private var eventJob: Job? = null
     private var liveRefreshJob: Job? = null
     private var session: SessionListItem? = null
-    // shortcut: selected-session metadata cache; remove when native can filter the whole-session diff itself.
-    private val stepFiles = mutableMapOf<String, Set<String>?>()
-    private var stepFilesLoaded = false
     private var reviewRevision = 0L
 
     init {
         Disposer.register(this, inlineDiff)
-        filesPanel.onRefreshRequested = {
-            invalidateChangedFiles()
-            refresh()
-        }
+        filesPanel.onRefreshRequested = ::refresh
         filesPanel.onScopeChanged = ::refreshFiles
     }
 
@@ -67,7 +58,7 @@ internal class SessionReviewController(
         if (session?.id == selected?.id && session?.directory == selected?.directory) return
 
         session = selected
-        invalidateChangedFiles()
+        requestJob?.cancel()
         liveRefreshJob?.cancel()
         liveRefreshJob = null
         filesPanel.selectSession(selected)
@@ -96,44 +87,24 @@ internal class SessionReviewController(
 
         filesPanel.showLoading()
         val selectedScope = filesPanel.changeScope
-        val loadFiles = selectedScope == SessionChangeScope.WHOLE_SESSION && !stepFilesLoaded
+        val revision = reviewRevision
         requestJob = scope.launch {
             val result = runInterruptible(Dispatchers.IO) {
                 readConnection().flatMap { connection ->
                     if (connection == null) ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
-                    else if (loadFiles) api.fetchSessionChangedFiles(connection, selected.id).map { connection to it }
-                    else ApiResult.Success(connection to null)
-                }
-            }.flatMap { (connection, history) ->
-                if (history != null) {
-                    // Events received during hydration supersede the HTTP snapshot, including unfinished steps.
-                    val updated = history + stepFiles
-                    stepFiles.clear()
-                    stepFiles.putAll(updated)
-                    stepFilesLoaded = true
-                }
-                val revision = reviewRevision
-                val metadata = if (selectedScope == SessionChangeScope.WHOLE_SESSION) stepFiles.values.toList() else null
-                // Hydrate before capturing the net patch; history pagination can outlast several edits.
-                runInterruptible(Dispatchers.IO) {
-                    api.fetchSessionChanges(connection, selected.id, selectedScope).map { changes ->
-                        val paths = metadata?.takeIf { files -> files.none { it == null } }
-                            ?.filterNotNull()?.flatten()?.toSet()
-                        (if (paths == null) changes else changes.filter { it.file in paths }) to revision
-                    }
+                    else api.fetchSessionChanges(connection, selected.id, selectedScope)
                 }
             }
             if (project.isDisposed) return@launch
 
             when (result) {
                 is ApiResult.Success -> {
-                    val (changes, revision) = result.value
                     if (revision != reviewRevision) {
                         // A live event already made this response obsolete; coalesce one current read instead.
                         scheduleLiveRefresh()
                         return@launch
                     }
-                    filesPanel.showChanges(changes)
+                    filesPanel.showChanges(result.value)
                 }
 
                 is ApiResult.Failure -> {
@@ -146,28 +117,6 @@ internal class SessionReviewController(
                     project.showNotification("Failed to refresh files", message, NotificationType.ERROR)
                 }
             }
-        }
-    }
-
-    private fun invalidateChangedFiles() {
-        requestJob?.cancel()
-        stepFiles.clear()
-        stepFilesLoaded = false
-    }
-
-    fun recordStep(event: OpenCodeEvent) {
-        reviewRevision++
-        val id = event.data.getStringOrNull("assistantMessageID")?.takeIf { it.isNotBlank() }
-        if (id == null) {
-            invalidateChangedFiles()
-            return
-        }
-        try {
-            stepFiles[id] = if (event.type == "session.step.started") null
-            else event.data.get("files").snapshotFilePaths()
-        } catch (_: RuntimeException) {
-            // A fresh metadata read reports malformed native data through the normal API failure path.
-            invalidateChangedFiles()
         }
     }
 
@@ -193,7 +142,6 @@ internal class SessionReviewController(
                 .collect { event ->
                     val current = session ?: return@collect
                     if (event.type == "server.connected") {
-                        invalidateChangedFiles()
                         refresh()
                         return@collect
                     }
@@ -206,12 +154,7 @@ internal class SessionReviewController(
                         return@collect
                     }
 
-                    when (event.type) {
-                        "session.step.started", "session.step.ended", "session.step.failed" -> recordStep(event)
-                        "session.revert.staged", "session.revert.cleared", "session.revert.committed",
-                        "session.moved" -> invalidateChangedFiles()
-                        else -> reviewRevision++
-                    }
+                    reviewRevision++
                     if (event.type == "session.step.started") return@collect
 
                     if (isLiveReviewRefresh(event)) scheduleLiveRefresh()
@@ -236,6 +179,5 @@ internal class SessionReviewController(
 
     override fun dispose() {
         scope.cancel()
-        invalidateChangedFiles()
     }
 }
