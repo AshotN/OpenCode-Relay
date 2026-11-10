@@ -31,6 +31,7 @@ import java.awt.BorderLayout
 import java.awt.Graphics
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JButton
+import javax.swing.BoxLayout
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JSplitPane
@@ -75,7 +76,8 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     private var disposed = false
     private val terminalContent = JPanel(BorderLayout())
     private val sessionsPanel = SessionsPanel(project)
-    private val sessionSync = TuiSessionSync(project, sessionsPanel)
+    private val gitBanner = GitAvailabilityBanner()
+    private val sessionSync = TuiSessionSync(project, sessionsPanel, gitBanner = gitBanner)
     private val jetBrainsMcpBanner = JetBrainsMcpBanner(project)
     private val jetBrainsMcpController = JetBrainsMcpController(project, jetBrainsMcpBanner)
     private val filesPanel = SessionFilesPanel(project)
@@ -96,7 +98,11 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
     }
 
     init {
-        add(jetBrainsMcpBanner, BorderLayout.NORTH)
+        add(JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            add(gitBanner)
+            add(jetBrainsMcpBanner)
+        }, BorderLayout.NORTH)
         add(splitPane, BorderLayout.CENTER)
         Disposer.register(plugin, this)
         Disposer.register(this, sessionsPanel)

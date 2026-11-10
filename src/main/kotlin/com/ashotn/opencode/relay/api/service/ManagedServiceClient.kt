@@ -97,9 +97,13 @@ class ManagedServiceClient(
         require(url.scheme in setOf("http", "https") && !url.host.isNullOrEmpty())
         require(url.port in -1..65535)
         require(url.rawUserInfo == null && url.rawQuery == null && url.rawFragment == null)
+        // A wildcard bind address is not a portable client destination.
+        val connectionUrl = if (url.host == "0.0.0.0") {
+            URI.create(url.toString().replaceFirst("://0.0.0.0", "://127.0.0.1"))
+        } else url
         val pid = json.pid()
         require(pid > 0)
-        ApiResult.Success(Registration(url, pid, json.string("version"), json.string("password")))
+        ApiResult.Success(Registration(connectionUrl, pid, json.string("version"), json.string("password")))
     } catch (_: NoSuchFileException) {
         ApiResult.Success(null)
     } catch (_: IOException) {

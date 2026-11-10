@@ -36,11 +36,13 @@ internal class TuiSessionSync(
     private val project: Project,
     private val sessions: SessionsPanel,
     private val events: SharedFlow<OpenCodeEvent> = project.service<OpenCodeEventService>().events,
+    private val gitBanner: GitAvailabilityBanner = GitAvailabilityBanner(),
     private val readConnection: () -> ApiResult<OpenCodeConnection?> = { ManagedServiceClient().readConnection(project) },
 ) : Disposable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private var bridge: TuiSessionBridge? = null
     private var guidanceJob: Job? = null
+    private var gitCheckJob: Job? = null
     private var launch = Any()
 
     init {
@@ -63,6 +65,9 @@ internal class TuiSessionSync(
         return try {
             guidanceJob?.cancelAndJoin()
             guidanceJob = null
+            gitCheckJob?.cancelAndJoin()
+            gitCheckJob = null
+            gitBanner.showStatus(null)
             val settings = OpenCodeSettings.getInstance(project)
             if (!settings.relayCompanionEnabled) {
                 stop()
@@ -90,10 +95,14 @@ internal class TuiSessionSync(
                 events.collect { event ->
                     if (event.type == "server.connected" ||
                         event.type == "plugin.updated" && event.directory == projectDirectory.toString()
-                    ) setGuidance(guidance)
+                    ) {
+                        setGuidance(guidance)
+                        refreshGitStatus()
+                    }
                 }
             }
             runInterruptible(Dispatchers.IO) { TuiSessionPlugin.install(projectDirectory) }
+            refreshGitStatus()
             preparedBridge.environment + ("RELAY_IDE_CONTEXT" to JsonObject().apply {
                 addProperty("directory", projectDirectory.toString())
                 addProperty("guidance", guidance)
@@ -103,6 +112,9 @@ internal class TuiSessionSync(
         } catch (_: Exception) {
             guidanceJob?.cancelAndJoin()
             guidanceJob = null
+            gitCheckJob?.cancelAndJoin()
+            gitCheckJob = null
+            gitBanner.showStatus(null)
             stop()
             project.showNotification(
                 "Relay companion unavailable",
@@ -113,6 +125,19 @@ internal class TuiSessionSync(
             setGuidance(null)
             runInterruptible(Dispatchers.IO) { TuiSessionPlugin.uninstall(projectDirectory.resolve(".opencode")) }
             emptyMap()
+        }
+    }
+
+    private fun refreshGitStatus() {
+        gitCheckJob?.cancel()
+        gitCheckJob = scope.launch {
+            val result = runInterruptible(Dispatchers.IO) {
+                readConnection().flatMap { connection ->
+                    connection?.let { RelayContextClient().checkGit(it) } ?: ApiResult.Success(null)
+                }
+            }
+            // A failed RPC leaves Git availability unknown; it is not evidence that Git is missing.
+            if (!project.isDisposed) gitBanner.showStatus((result as? ApiResult.Success)?.value)
         }
     }
 
@@ -140,6 +165,7 @@ internal class TuiSessionSync(
 
     override fun dispose() {
         stop()
+        gitBanner.showStatus(null)
         scope.cancel()
     }
 }

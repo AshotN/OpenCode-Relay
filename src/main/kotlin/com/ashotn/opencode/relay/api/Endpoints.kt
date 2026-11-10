@@ -25,6 +25,11 @@ internal object Endpoints {
         withQuery("/api/rpc/opencode-relay/setGuidance", "location[directory]" to directory),
     )
 
+    fun relayGitCheck(directory: String): ApiEndpoint = ApiEndpoint(
+        HttpMethod.POST,
+        withQuery("/api/rpc/opencode-relay/checkGit", "location[directory]" to directory),
+    )
+
     fun createSession(): ApiEndpoint = ApiEndpoint(HttpMethod.POST, "/api/session")
 
     fun activeSessions(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/session/active")

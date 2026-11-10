@@ -1,8 +1,12 @@
 package com.ashotn.opencode.relay.api.event
 
+import com.ashotn.opencode.relay.OpenCodeProcessEnvironment
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
+import com.ashotn.opencode.relay.api.service.serviceRegistrationChanges
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
 import com.ashotn.opencode.relay.settings.OpenCodeSettingsChangedListener
+import com.ashotn.opencode.relay.util.showNotification
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.project.Project
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +24,21 @@ internal class OpenCodeEventService(project: Project, scope: CoroutineScope) {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val events: SharedFlow<OpenCodeEvent> = relayEnvVars
-        .flatMapLatest { client.events() }
+        .flatMapLatest { environment ->
+            val registration = try {
+                OpenCodeProcessEnvironment.serviceRegistrationFile(environment.associate { it.name to it.value })
+            } catch (error: IllegalArgumentException) {
+                project.showNotification(
+                    "Invalid OpenCode environment",
+                    "Cannot locate the native service: ${error.message}. " +
+                        "Check Environment in OpenCode Relay settings.",
+                    NotificationType.ERROR,
+                )
+                null
+            }
+            if (registration == null) client.events()
+            else serviceRegistrationChanges(registration).flatMapLatest { client.events() }
+        }
         .shareIn(scope, SharingStarted.WhileSubscribed(), replay = 0)
 
     init {

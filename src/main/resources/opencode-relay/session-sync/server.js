@@ -1,3 +1,4 @@
+import {execFile} from "node:child_process"
 import guidanceRpc from "./guidance-rpc.js"
 
 export default {
@@ -11,6 +12,13 @@ export default {
                 guidance = value
                 completeRegistration()
                 return null
+            },
+            checkGit() {
+                return new Promise(resolve => {
+                    execFile("git", ["--version"], {timeout: 2000, killSignal: "SIGKILL", windowsHide: true}, error => {
+                        resolve(!error)
+                    })
+                })
             },
         })
         async function injectGuidance(event) {

@@ -13,6 +13,16 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 
 internal class RelayContextClient(private val transport: OpenCodeHttpTransport = OpenCodeHttpTransport()) {
+    fun checkGit(connection: OpenCodeConnection): ApiResult<Boolean> {
+        val endpoint = Endpoints.relayGitCheck(connection.directory)
+        val response = transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, """{"input":null}""")
+        return transport.mapJsonObjectResponse(response) { body ->
+            val output = body.get("output")
+            if (output?.isJsonPrimitive == true && output.asJsonPrimitive.isBoolean) ApiResult.Success(output.asBoolean)
+            else ApiResult.Failure(ApiError.ParseError("Invalid Relay Git check response"))
+        }.withParseContext(endpoint)
+    }
+
     fun setGuidance(connection: OpenCodeConnection, guidance: String?): ApiResult<Unit> {
         val endpoint = Endpoints.relayGuidance(connection.directory)
         val payload = JsonObject().apply { add("input", guidance?.let(::JsonPrimitive) ?: JsonNull.INSTANCE) }

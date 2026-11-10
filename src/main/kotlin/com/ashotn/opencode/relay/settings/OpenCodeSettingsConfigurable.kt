@@ -4,7 +4,6 @@ import com.ashotn.opencode.relay.OpenCodeChecker
 import com.ashotn.opencode.relay.OpenCodeExecutableResolutionState
 import com.ashotn.opencode.relay.OpenCodeInfo
 import com.ashotn.opencode.relay.OpenCodePlugin
-import com.ashotn.opencode.relay.OpenCodeProcessEnvironment
 import com.intellij.ide.BrowserUtil
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.BoundConfigurable
@@ -53,7 +52,6 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
             .createPanel()
         loadSettings()
         val settings = OpenCodeSettings.getInstance(project)
-        val developmentLauncher = OpenCodeProcessEnvironment.developmentLauncherPath()
         executablePathField = TextFieldWithBrowseButton().apply {
             addBrowseFolderListener(
                 project,
@@ -65,12 +63,10 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
             group("OpenCode V2 Client") {
                 row("OpenCode path:") {
                     cell(executablePathField).bindText(::executablePath).align(AlignX.FILL)
-                        .enabled(developmentLauncher == null)
                 }
                 row {
                     comment(
-                        if (developmentLauncher != null) "Development launcher: $developmentLauncher"
-                        else "Leave blank to find OpenCode V2 on PATH. OpenCode manages its shared background server.",
+                        "Leave blank to find OpenCode V2 on PATH. OpenCode manages its shared background server.",
                     )
                 }
             }
@@ -81,8 +77,7 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
                 }
                 row {
                     comment(
-                        if (developmentLauncher != null) "The development launcher enforces its private storage roots."
-                        else "Separate work/personal services need distinct state/config roots and native service ports as well as XDG_DATA_HOME.",
+                        "Separate work/personal services need distinct state/config roots and native service ports as well as XDG_DATA_HOME.",
                     )
                 }
             }

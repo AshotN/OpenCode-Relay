@@ -71,7 +71,7 @@ class OpenTerminalAction(
 
         try {
             val builder = ProcessBuilder(processCommand).directory(File(directory)).inheritIO()
-            OpenCodeProcessEnvironment.configure(builder, executablePath, environment)
+            OpenCodeProcessEnvironment.configure(builder, environment)
             startProcess(builder)
         } catch (_: Exception) {
             project.showNotification(
