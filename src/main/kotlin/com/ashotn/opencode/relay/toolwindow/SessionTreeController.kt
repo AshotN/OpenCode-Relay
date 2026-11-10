@@ -43,7 +43,7 @@ internal class SessionTreeController(
     private val updateActions: () -> Unit,
 ) : Disposable {
     enum class Existence { UNKNOWN, CHECKING, ABSENT, PRESENT, FAILED }
-    enum class Children { UNLOADED, LOADING, LOADED, STALE, FAILED }
+    enum class Children { NEEDS_LOAD, LOADING, LOADED, FAILED }
     class SessionNode(session: SessionListItem) : DefaultMutableTreeNode(session) {
         var session: SessionListItem
             get() = userObject as SessionListItem
@@ -51,7 +51,7 @@ internal class SessionTreeController(
                 userObject = value
             }
         var existence = Existence.UNKNOWN
-        var childrenState = Children.UNLOADED
+        var childrenState = Children.NEEDS_LOAD
     }
 
     private val root = DefaultMutableTreeNode()
@@ -70,13 +70,7 @@ internal class SessionTreeController(
                 return super.removeDescendantSelectedPaths(path, includePath)
             }
             // Returning false prevents Swing/JetBrains Tree from promoting a hidden child to its parent.
-            val wasReplacing = replacingRows
-            replacingRows = true
-            try {
-                clearSelection()
-            } finally {
-                replacingRows = wasReplacing
-            }
+            updateTree { clearSelection() }
             return false
         }
     }.apply {
@@ -180,12 +174,12 @@ internal class SessionTreeController(
                         parentChanges[parentId] = ++creationVersion
                         nodes[parentId]?.let { node ->
                             node.existence = Existence.PRESENT
-                            if (node.childrenState != Children.LOADING) node.childrenState = Children.STALE
+                            if (node.childrenState != Children.LOADING) node.childrenState = Children.NEEDS_LOAD
                             model.nodeChanged(node)
                             if (parentId in expandedIds) loadChildren(node)
                         }
                     }
-                    pendingSessionId?.let { revealSession(it) }
+                    pendingSessionId?.let { loadSessionPath(it, reveal = true) }
                     return@collect
                 }
                 if (event.directory != null && event.directory != project.basePath) return@collect
@@ -227,11 +221,10 @@ internal class SessionTreeController(
         parentChanges.clear()
         activityEvents.clear()
         activeSnapshot = null
-        selectSessionRow(null)
         nodes.clear()
         expandedIds.clear()
         root.removeAllChildren()
-        rebuildTree()
+        selectSessionRow(null)
     }
 
     fun cancelPendingSelection() {
@@ -247,7 +240,7 @@ internal class SessionTreeController(
         if (sessionId != null && sessionId !in nodes) {
             pendingSessionId = sessionId
             selectSessionRow(null)
-            revealSession(sessionId)
+            loadSessionPath(sessionId, reveal = true)
         } else {
             selectSessionRow(sessionId, reveal = true)
         }
@@ -270,30 +263,29 @@ internal class SessionTreeController(
         if (reveal) expandedIds.mapNotNull(nodes::get).forEach(::loadChildren)
     }
 
-    private fun rebuildTree() {
-        replacingRows = true
-        try {
-            model.reload()
-            expandedIds.mapNotNull(nodes::get).filter { node ->
-                node.path.filterIsInstance<SessionNode>().dropLast(1).all { it.session.id in expandedIds }
-            }.sortedBy { it.level }.forEach {
-                sessions.expandPath(TreePath(it.path))
-            }
-            syncTreeSelection()
-        } finally {
-            replacingRows = false
-        }
-    }
-
-    private fun syncTreeSelection() {
+    private inline fun updateTree(action: () -> Unit) {
         val wasReplacing = replacingRows
         replacingRows = true
         try {
-            val path = nodes[selectedId]?.let { TreePath(it.path) }
-            if (path != null && sessions.isVisible(path)) sessions.selectionPath = path else sessions.clearSelection()
+            action()
         } finally {
             replacingRows = wasReplacing
         }
+    }
+
+    private fun rebuildTree() = updateTree {
+        model.reload()
+        expandedIds.mapNotNull(nodes::get).filter { node ->
+            node.path.filterIsInstance<SessionNode>().dropLast(1).all { it.session.id in expandedIds }
+        }.sortedBy { it.level }.forEach {
+            sessions.expandPath(TreePath(it.path))
+        }
+        syncTreeSelection()
+    }
+
+    private fun syncTreeSelection() = updateTree {
+        val path = nodes[selectedId]?.let { TreePath(it.path) }
+        if (path != null && sessions.isVisible(path)) sessions.selectionPath = path else sessions.clearSelection()
     }
 
     private fun invalidateHierarchy() {
@@ -301,13 +293,11 @@ internal class SessionTreeController(
         invalidatedAtVersion = creationVersion
         hierarchyScope.cancel()
         hierarchyScope = CoroutineScope(SupervisorJob(scope.coroutineContext[Job]) + Dispatchers.EDT)
-        revealJob?.cancel()
         revealJob = null
         connection = null
         nodes.values.forEach {
             it.existence = Existence.UNKNOWN
-            it.childrenState =
-                if (it.childCount > 0 || it.childrenState == Children.LOADED) Children.STALE else Children.UNLOADED
+            it.childrenState = Children.NEEDS_LOAD
         }
     }
 
@@ -340,16 +330,13 @@ internal class SessionTreeController(
         if (!waitingForService) showSessions(result.map { it.second }, updates)
         if (result is ApiResult.Success) {
             connection = result.value.first
-            nodes.values.toList().forEach { node ->
-                probeChildren(node)
-                if (node.session.id in expandedIds) loadChildren(node)
-            }
+            nodes.values.toList().forEach(::loadNodeHierarchy)
             val pending = pendingSessionId
             val selection = selectedId
             // The root page validates its own rows; cached descendants need a targeted check, even while hidden.
-            if (pending != null) revealSession(pending)
+            if (pending != null) loadSessionPath(pending, reveal = true)
             else if (selection != null && result.value.second.none { it.id == selection }) {
-                revealSession(selection, reveal = false)
+                loadSessionPath(selection, reveal = false)
             }
             val requestedAt = System.nanoTime()
             val activity = runInterruptible(Dispatchers.IO) { api.listActiveSessions(result.value.first) }
@@ -378,9 +365,13 @@ internal class SessionTreeController(
 
     private fun applyActivity(session: SessionListItem) {
         val event = activityEvents[session.id]
-        session.isRunning = if (event != null && event.updatedAt >= snapshotAt) event.running
-        else activeSnapshot?.contains(session.id)
+        session.isRunning = event?.running ?: activeSnapshot?.contains(session.id)
         session.activityUpdatedAt = event?.updatedAt ?: snapshotAt
+    }
+
+    private fun loadNodeHierarchy(node: SessionNode) {
+        probeChildren(node)
+        if (node.session.id in expandedIds) loadChildren(node)
     }
 
     private fun probeChildren(node: SessionNode) {
@@ -428,17 +419,14 @@ internal class SessionTreeController(
                 is ApiResult.Success -> {
                     val previousSelection = selectedSession
                     replaceChildren(node, reconciledRows(result.value, updates))
-                    node.childrenState = if (version == parentChanges[id]) Children.LOADED else Children.STALE
+                    node.childrenState = if (version == parentChanges[id]) Children.LOADED else Children.NEEDS_LOAD
                     node.existence =
                         if (node.childCount > 0 || version != parentChanges[id]) Existence.PRESENT else Existence.ABSENT
                     pruneNodes()
                     if (selectedSession === previousSelection && (pendingSessionId == selectedId || pendingSessionId !in nodes)) rebuildTree()
                     else restoreSelection()
-                    node.children().asSequence().filterIsInstance<SessionNode>().forEach {
-                        probeChildren(it)
-                        if (it.session.id in expandedIds) loadChildren(it)
-                    }
-                    if (node.childrenState == Children.STALE && id in expandedIds) loadChildren(node)
+                    node.children().asSequence().filterIsInstance<SessionNode>().forEach(::loadNodeHierarchy)
+                    if (node.childrenState == Children.NEEDS_LOAD && id in expandedIds) loadChildren(node)
                 }
 
                 is ApiResult.Failure -> {
@@ -477,69 +465,64 @@ internal class SessionTreeController(
 
     private fun restoreSelection() {
         val pending = pendingSessionId?.takeIf { it in nodes && it != selectedId }
-        if (pending != null) {
-            cancelPendingSelection()
-            selectSessionRow(pending, reveal = true)
-        } else {
-            selectSessionRow(selectedId)
-        }
+        if (pending != null) cancelPendingSelection()
+        selectSessionRow(pending ?: selectedId, reveal = pending != null)
     }
 
-    private fun revealSession(sessionId: String, reveal: Boolean = true) {
+    private fun readSessionPath(service: OpenCodeConnection, sessionId: String): ApiResult<List<SessionListItem>> {
+        val path = mutableListOf<SessionListItem>()
+        var id: String? = sessionId
+        while (id != null) {
+            val session = when (val result = api.getSession(service, id)) {
+                is ApiResult.Failure -> return result
+                is ApiResult.Success -> result.value
+            }
+            path.add(session)
+            id = session.parentID
+        }
+        return ApiResult.Success(path.asReversed())
+    }
+
+    private fun loadSessionPath(sessionId: String, reveal: Boolean) {
         if (revealJob?.isActive == true || connection == null && isBusy) return
         val readGeneration = generation
         val current = connection
         revealJob = hierarchyScope.launch {
             val updates = mutableMapOf<String, ListUpdate>()
             listUpdates.add(updates)
+            val request = { service: OpenCodeConnection -> readSessionPath(service, sessionId) }
             val result = try {
-                val request: (OpenCodeConnection) -> ApiResult<List<SessionListItem>> = request@{ service ->
-                    val path = mutableListOf<SessionListItem>()
-                    val seen = mutableSetOf<String>()
-                    var id: String? = sessionId
-                    while (id != null && seen.add(id)) {
-                        when (val response = api.getSession(service, id)) {
-                            is ApiResult.Failure -> return@request response
-                            is ApiResult.Success -> {
-                                path.add(response.value)
-                                id = response.value.parentID
-                            }
-                        }
-                    }
-                    if (id != null) ApiResult.Failure(ApiError.ParseError("Invalid session ancestry"))
-                    else ApiResult.Success(path.asReversed())
-                }
                 if (current == null) executeApiRequest("Unable to reveal session", request)
                 else hierarchyPermits.withPermit { runInterruptible(Dispatchers.IO) { request(current) } }
             } finally {
                 listUpdates.removeAll { it === updates }
             }
             if (project.isDisposed || readGeneration != generation) return@launch
-            if (if (reveal) pendingSessionId != sessionId else selectedId != sessionId) return@launch
-            // Reject the whole ancestry if an ancestor was deleted; filtering it alone would attach an orphan.
-            if (result is ApiResult.Success && result.value.none { updates[it.id] == ListUpdate.Deleted }) {
-                val path = reconciledRows(result.value, updates)
-                var parent: DefaultMutableTreeNode = root
-                path.forEach { session ->
-                    val node = nodes.getOrPut(session.id) { SessionNode(session) }
-                    node.session = session
-                    if (node.parent !== parent) parent.add(node)
-                    if (parent is SessionNode) {
-                        parent.existence = Existence.PRESENT
-                        if (reveal) expandedIds.add(parent.session.id)
+            val expectedId = if (reveal) pendingSessionId else selectedId
+            if (expectedId != sessionId) return@launch
+            val path = when (result) {
+                is ApiResult.Success -> result.value
+                is ApiResult.Failure -> {
+                    if ((result.error as? ApiError.HttpError)?.statusCode == 404 && sessionId in nodes) {
+                        removeSessionRow(sessionId)
                     }
-                    parent = node
+                    // An optimistic TUI route can precede creation; a later created event retries it.
+                    return@launch
                 }
-                pendingSessionId = null
-                selectSessionRow(sessionId, reveal = reveal)
-                path.mapNotNull { nodes[it.id] }.forEach {
-                    probeChildren(it)
-                    if (it.session.id in expandedIds) loadChildren(it)
-                }
-            } else if (result is ApiResult.Failure && (result.error as? ApiError.HttpError)?.statusCode == 404 && sessionId in nodes) {
-                removeSessionRow(sessionId)
             }
-            // An optimistic TUI route can precede creation; a later created event retries it.
+            // Reject the whole ancestry if an ancestor was deleted; filtering it alone would attach an orphan.
+            if (path.any { updates[it.id] == ListUpdate.Deleted }) return@launch
+            var parent: DefaultMutableTreeNode = root
+            reconciledRows(path, updates).forEach { session ->
+                val node = nodes.getOrPut(session.id) { SessionNode(session) }
+                node.session = session
+                if (node.parent !== parent) parent.add(node)
+                if (parent is SessionNode) parent.existence = Existence.PRESENT
+                parent = node
+            }
+            pendingSessionId = null
+            selectSessionRow(sessionId, reveal = reveal)
+            path.mapNotNull { nodes[it.id] }.forEach(::loadNodeHierarchy)
         }
     }
 
@@ -583,8 +566,7 @@ internal class SessionTreeController(
         }
         expandedIds.removeAll(removed)
         if (node == null) return
-        val wasSelected = selectedId in removed
-        if (wasSelected) selectSessionRow(null) else rebuildTree()
+        if (selectedId in removed) selectSessionRow(null) else rebuildTree()
         updateActions()
     }
 
@@ -646,8 +628,7 @@ internal class SessionTreeController(
                 val activeRoot = nodes[selectedId]?.path?.filterIsInstance<SessionNode>()?.firstOrNull()?.session?.id
                 // Keep only the active ancestry outside the newest 50 roots; loadSessions validates the selected path.
                 val extraRoot = nodes[activeRoot]?.session?.takeIf { session -> rows.none { it.id == session.id } }
-                val extraRoots = listOfNotNull(extraRoot)
-                replaceChildren(root, rows + extraRoots)
+                replaceChildren(root, rows + listOfNotNull(extraRoot))
                 pruneNodes()
                 restoreSelection()
             }
@@ -669,7 +650,6 @@ internal class SessionTreeController(
 
     override fun dispose() {
         cancelPendingSelection()
-        invalidateHierarchy()
         scope.cancel()
         selectSessionRow(null)
     }
