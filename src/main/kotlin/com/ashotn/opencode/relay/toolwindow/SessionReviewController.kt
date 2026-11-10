@@ -201,10 +201,15 @@ internal class SessionReviewController(
                     if (event.data.getStringOrNull("sessionID") != current.id) return@collect
                     if (event.type != "session.moved" && event.directory != null && event.directory != current.directory) return@collect
 
+                    if (event.type == "session.deleted") {
+                        selectSession(null)
+                        return@collect
+                    }
+
                     when (event.type) {
                         "session.step.started", "session.step.ended", "session.step.failed" -> recordStep(event)
                         "session.revert.staged", "session.revert.cleared", "session.revert.committed",
-                        "session.moved", "session.deleted" -> invalidateChangedFiles()
+                        "session.moved" -> invalidateChangedFiles()
                         else -> reviewRevision++
                     }
                     if (event.type == "session.step.started") return@collect

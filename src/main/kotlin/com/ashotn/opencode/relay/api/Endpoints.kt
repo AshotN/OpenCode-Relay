@@ -34,6 +34,8 @@ internal object Endpoints {
 
     fun activeSessions(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/session/active")
 
+    fun getSession(sessionId: String): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/session/${encode(sessionId)}")
+
     fun renameSession(sessionId: String): ApiEndpoint = ApiEndpoint(
         HttpMethod.PATCH,
         "/api/session/${URLEncoder.encode(sessionId, StandardCharsets.UTF_8).replace("+", "%20")}",
@@ -73,10 +75,21 @@ internal object Endpoints {
         )
     }
 
-    // shortcut: latest 50 sessions only; add pagination when older sessions are needed.
+    // shortcut: latest 50 roots only; add pagination when older roots are needed.
     fun sessions(directory: String): ApiEndpoint = ApiEndpoint(
         HttpMethod.GET,
-        withQuery("/api/session", "directory" to directory, "limit" to "50", "order" to "desc"),
+        withQuery("/api/session", "directory" to directory, "parentID" to "null", "limit" to "50", "order" to "desc"),
+    )
+
+    fun childSessions(directory: String, parentId: String, limit: Int, cursor: String? = null): ApiEndpoint = ApiEndpoint(
+        HttpMethod.GET,
+        withQuery(
+            "/api/session",
+            "directory" to directory,
+            "parentID" to parentId,
+            "limit" to limit.toString(),
+            if (cursor == null) "order" to "desc" else "cursor" to cursor,
+        ),
     )
 
     // shortcut: manual query encoding for SDK 253; replace with bundled Ktor's URL builder when minimum IDE reaches 262.

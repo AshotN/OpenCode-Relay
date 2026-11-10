@@ -44,17 +44,70 @@ class SessionApiClient(
     fun listSessions(connection: OpenCodeConnection): ApiResult<List<SessionListItem>> {
         val endpoint = Endpoints.sessions(connection.directory)
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
-        return parseResponse(response, endpoint, "Invalid session list or mismatched directory") { page ->
-            val data = page.getAsJsonArray("data") ?: error("Missing session data")
-            data.map { element ->
-                val item = element.asJsonObject
-                val id = item.getStringOrNull("id")?.takeIf { it.isNotBlank() } ?: error("Missing session id")
-                val directory = item.getObjectOrNull("location")?.getStringOrNull("directory")
-                    ?: error("Missing session directory")
-                require(directory == connection.directory) { "Session belongs to another directory" }
-                SessionListItem(id, item.getStringOrNull("title"), directory)
+        return parseResponse(response, endpoint, "Invalid session list") { page ->
+            page.sessionItems(parentId = null)
+        }
+    }
+
+    fun hasChildSessions(connection: OpenCodeConnection, parentId: String): ApiResult<Boolean> {
+        val endpoint = Endpoints.childSessions(connection.directory, parentId, limit = 1)
+        val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
+        return parseResponse(response, endpoint, "Invalid child session or mismatched scope") { page ->
+            page.sessionItems(parentId).isNotEmpty()
+        }
+    }
+
+    fun listChildSessions(connection: OpenCodeConnection, parentId: String): ApiResult<List<SessionListItem>> {
+        val sessions = linkedMapOf<String, SessionListItem>()
+        val cursors = mutableSetOf<String>()
+        var cursor: String? = null
+        do {
+            val endpoint = Endpoints.childSessions(connection.directory, parentId, limit = 50, cursor = cursor)
+            val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
+            val page = when (val result = parseResponse(response, endpoint, "Invalid child session page or cursor") { envelope ->
+                val items = envelope.sessionItems(parentId)
+                val next = envelope.nextMessageCursor(cursor)
+                require(next == null || cursors.add(next)) { "Repeated session cursor" }
+                SessionPage(items, next)
+            }) {
+                is ApiResult.Failure -> return result
+                is ApiResult.Success -> result.value
+            }
+            for (item in page.items) sessions.putIfAbsent(item.id, item)
+            cursor = page.next
+        } while (page.items.isNotEmpty() && cursor != null)
+        return ApiResult.Success(sessions.values.toList())
+    }
+
+    fun getSession(connection: OpenCodeConnection, sessionId: String): ApiResult<SessionListItem> {
+        val endpoint = Endpoints.getSession(sessionId)
+        val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
+        return parseResponse(response, endpoint, "Invalid session or mismatched id") { envelope ->
+            envelope.getAsJsonObject("data").sessionItem().also { require(it.id == sessionId) }
+        }
+    }
+
+    private data class SessionPage(val items: List<SessionListItem>, val next: String?)
+
+    private fun JsonObject.sessionItems(parentId: String?): List<SessionListItem> {
+        val data = getAsJsonArray("data") ?: error("Missing session data")
+        return data.map { element ->
+            element.asJsonObject.sessionItem().also {
+                require(it.parentID == parentId) { "Session belongs to another parent" }
             }
         }
+    }
+
+    private fun JsonObject.sessionItem(): SessionListItem {
+        val id = requiredString("id").also { require(it.isNotBlank()) }
+        val directory = getAsJsonObject("location").requiredString("directory")
+        val parentId = optionalString("parentID")?.also { require(it.isNotBlank()) }
+        return SessionListItem(id, optionalString("title"), directory, parentID = parentId, agent = optionalString("agent"))
+    }
+
+    private fun JsonObject.optionalString(name: String): String? {
+        val value = get(name) ?: return null
+        return if (value.isJsonNull) null else requiredString(name)
     }
 
     fun createSession(connection: OpenCodeConnection): ApiResult<SessionListItem> {
@@ -64,12 +117,8 @@ class SessionApiClient(
         }
         val response =
             transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, payload.toString())
-        return parseResponse(response, endpoint, "Invalid created session or mismatched directory") { envelope ->
-            val session = envelope.getObjectOrNull("data")
-            val id = session?.getStringOrNull("id")
-            val directory = session?.getObjectOrNull("location")?.getStringOrNull("directory")
-            require(!id.isNullOrBlank() && directory == connection.directory)
-            SessionListItem(id, session.getStringOrNull("title"), directory)
+        return parseResponse(response, endpoint, "Invalid created session") { envelope ->
+            envelope.getAsJsonObject("data").sessionItem()
         }
     }
 
@@ -134,7 +183,6 @@ class SessionApiClient(
             val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
             val result = parseResponse(response, endpoint, "Invalid assistant snapshot files") { envelope ->
                 val data = envelope.getAsJsonArray("data") ?: error("Missing assistant messages")
-                require(data.size() <= 50)
                 val pageFiles = data.associate { element ->
                     val message = element.asJsonObject
                     require(message.requiredString("type") == "assistant")
@@ -215,7 +263,6 @@ class SessionApiClient(
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
         return parseResponse(response, endpoint, "Invalid user message page") { envelope ->
             val data = envelope.getAsJsonArray("data") ?: error("Missing message data")
-            require(data.size() <= limit)
             val ids = data.map { element ->
                 val message = element.asJsonObject
                 require(message.requiredString("type") == "user")
@@ -259,7 +306,6 @@ class SessionApiClient(
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
         return parseResponse(response, endpoint, "Invalid user message anchor") { envelope ->
             val data = envelope.getAsJsonArray("data") ?: error("Missing message data")
-            require(data.size() <= 1)
             val message = data.firstOrNull()?.asJsonObject
             if (message == null) {
                 null

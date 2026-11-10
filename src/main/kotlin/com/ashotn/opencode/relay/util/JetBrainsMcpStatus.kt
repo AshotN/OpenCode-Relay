@@ -20,7 +20,8 @@ object JetBrainsMcpDetector {
             val classLoader = JetBrainsMcpDetector::class.java.classLoader
             val settingsClass = Class.forName(MCP_SETTINGS_CLASS, false, classLoader)
             val settings = settingsClass.getMethod("getInstance").invoke(null)
-            val state = settingsClass.getMethod("getState").invoke(settings)
+            // Pre-2026.3 uses getState()
+            val state = settingsClass.methods.firstOrNull { it.name == "getState" }?.invoke(settings) ?: settings
             val enabled = state.javaClass.getMethod("getEnableMcpServer").invoke(state) as Boolean
             val port = state.javaClass.getMethod("getMcpServerPort").invoke(state) as Int
             if (!enabled) {
