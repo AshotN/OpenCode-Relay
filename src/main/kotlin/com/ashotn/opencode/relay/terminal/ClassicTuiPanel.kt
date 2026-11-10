@@ -313,6 +313,9 @@ class ClassicTuiPanel(
     }
 
     private class ClipboardAwareTerminalRunner(project: Project) : LocalTerminalDirectRunner(project) {
+        override fun createShellTerminalWidget(parent: Disposable, startupOptions: ShellStartupOptions): TerminalWidget =
+            ClassicTerminalWidget(myProject, settingsProvider, parent).asNewWidget()
+
         override fun createTtyConnector(startupOptions: ShellStartupOptions): TtyConnector =
             wrapTtyConnector(super.createTtyConnector(startupOptions))
 
