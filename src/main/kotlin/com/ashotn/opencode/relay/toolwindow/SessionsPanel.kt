@@ -105,6 +105,13 @@ internal class SessionsPanel(
     private var requestJob: Job? = null
     private val pendingSelection = PendingSessionSelection()
     private var eventJob: Job? = null
+    private sealed interface ListUpdate {
+        data class Renamed(val title: String) : ListUpdate
+        data object Deleted : ListUpdate
+    }
+
+    // Events received during a list read override its older rows.
+    private var listUpdates: MutableMap<String, ListUpdate>? = null
 
     private enum class Mutation(val verb: String) { CREATE("create"), RENAME("rename"), DELETE("delete") }
 
@@ -202,12 +209,26 @@ internal class SessionsPanel(
                         refresh()
                     }
                 } else if (event.directory == null || event.directory == project.basePath) {
+                    val id = event.data.getStringOrNull("sessionID") ?: return@collect
+                    if (event.type == "session.renamed") {
+                        val title = event.data.getStringOrNull("title") ?: return@collect
+                        listUpdates?.let { updates ->
+                            if (updates[id] != ListUpdate.Deleted) updates[id] = ListUpdate.Renamed(title)
+                        }
+                        model.elements().asSequence().firstOrNull { it.id == id }?.title = title
+                        sessions.repaint()
+                        return@collect
+                    }
+                    if (event.type == "session.deleted") {
+                        listUpdates?.set(id, ListUpdate.Deleted)
+                        removeSessionRow(id)
+                        return@collect
+                    }
                     val running = when (event.type) {
                         "session.execution.started" -> true
                         "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted" -> false
                         else -> return@collect
                     }
-                    val id = event.data.getStringOrNull("sessionID") ?: return@collect
                     model.elements().asSequence().firstOrNull { it.id == id }?.apply {
                         isRunning = running
                         activityUpdatedAt = System.nanoTime()
@@ -225,6 +246,8 @@ internal class SessionsPanel(
         eventJob = null
         cancelPendingSelection()
         initialLoadAttempted = false
+        listUpdates = null
+        selectSessionRow(null)
         model.clear()
     }
 
@@ -264,14 +287,20 @@ internal class SessionsPanel(
     }
 
     private suspend fun loadSessions(initialLoad: Boolean = false) {
-        val result = executeApiRequest("Unable to read project sessions") { connection ->
-            api.listSessions(connection).map { connection to it }
+        val updates = mutableMapOf<String, ListUpdate>()
+        listUpdates = updates
+        val result = try {
+            executeApiRequest("Unable to read project sessions") { connection ->
+                api.listSessions(connection).map { connection to it }
+            }
+        } finally {
+            if (listUpdates === updates) listUpdates = null
         }
         if (project.isDisposed) return
         if (result is ApiResult.Failure) clearActivity()
         // Native may still be starting; server.connected will trigger the next read.
         val waitingForService = initialLoad && result is ApiResult.Failure && result.error is ApiError.NetworkError
-        if (!waitingForService) showSessions(result.map { it.second })
+        if (!waitingForService) showSessions(result.map { it.second }, updates)
         if (result is ApiResult.Success) {
             val requestedAt = System.nanoTime()
             val activity = runInterruptible(Dispatchers.IO) { api.listActiveSessions(result.value.first) }
@@ -320,14 +349,23 @@ internal class SessionsPanel(
     fun deleteSession(session: SessionListItem) {
         if (selectedSession !== session) return
         mutateSession(Mutation.DELETE, { api.deleteSession(it, session.id) }) {
-            replacingRows = true
-            try {
-                model.removeElement(session)
-            } finally {
-                replacingRows = false
-            }
-            onSelectionChanged(selectedSession)
+            removeSessionRow(session.id)
         }
+    }
+
+    private fun removeSessionRow(sessionId: String) {
+        pendingSelection.consumeIfResolved(setOf(sessionId))
+        val index = (0 until model.size()).firstOrNull { model[it].id == sessionId } ?: return
+        val wasSelected = selectedSession?.id == sessionId
+        replacingRows = true
+        try {
+            if (wasSelected) sessions.clearSelection()
+            model.remove(index)
+        } finally {
+            replacingRows = false
+        }
+        if (wasSelected) onSelectionChanged(null)
+        toolbar.updateActionsAsync()
     }
 
     private suspend fun <T> executeApiRequest(
@@ -380,15 +418,20 @@ internal class SessionsPanel(
         }
     }
 
-    private fun showSessions(result: ApiResult<List<SessionListItem>>) {
+    private fun showSessions(result: ApiResult<List<SessionListItem>>, updates: Map<String, ListUpdate>) {
         when (result) {
             is ApiResult.Success -> {
-                val selectedId = pendingSelection.consumeIfResolved(result.value.map { it.id }.toSet())
+                val rows = result.value.filterNot { updates[it.id] == ListUpdate.Deleted }
+                rows.forEach { row ->
+                    val update = updates[row.id]
+                    if (update is ListUpdate.Renamed) row.title = update.title
+                }
+                val selectedId = pendingSelection.consumeIfResolved(rows.map { it.id }.toSet())
                     ?: selectedSession?.id
                 replacingRows = true
                 try {
                     model.clear()
-                    model.addAll(result.value)
+                    model.addAll(rows)
                 } finally {
                     replacingRows = false
                 }
@@ -413,6 +456,6 @@ internal class SessionsPanel(
     override fun dispose() {
         cancelPendingSelection()
         scope.cancel()
-        sessions.clearSelection()
+        selectSessionRow(null)
     }
 }

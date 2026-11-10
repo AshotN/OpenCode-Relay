@@ -2,7 +2,7 @@ package com.ashotn.opencode.relay.api.session
 
 data class SessionListItem(
     val id: String,
-    val title: String?,
+    var title: String?,
     val directory: String,
     var isRunning: Boolean? = null,
 ) {
