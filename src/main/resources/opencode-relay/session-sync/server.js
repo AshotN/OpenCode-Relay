@@ -5,12 +5,9 @@ export default {
     id: "opencode-relay",
     async setup(ctx) {
         let guidance = null
-        let completeRegistration
-        const registered = new Promise(resolve => { completeRegistration = resolve })
         await ctx.rpc.register(guidanceRpc, {
             async setGuidance(value) {
                 guidance = value
-                completeRegistration()
                 return null
             },
             checkGit() {
@@ -22,8 +19,7 @@ export default {
             },
         })
         async function injectGuidance(event) {
-            // Registration RPC needs setup to finish, so wait only at the request hooks.
-            await registered
+            // Shared discovery includes ordinary projects; only explicit IDE registration activates guidance.
             if (!guidance || event.system.some(part => part.text.includes(guidance))) return
             if (event.system.length) {
                 event.system[0].text += `\n\n${guidance}`

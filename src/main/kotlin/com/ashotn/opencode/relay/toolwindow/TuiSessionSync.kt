@@ -72,16 +72,9 @@ internal class TuiSessionSync(
             if (!settings.relayCompanionEnabled) {
                 stop()
                 setGuidance(null)
-                runInterruptible(Dispatchers.IO) {
-                    TuiSessionPlugin.uninstall(projectDirectory.resolve(".opencode"))
-                    TuiSessionPlugin.uninstall(OpenCodeProcessEnvironment.tuiConfigDirectory(executablePath, environment))
-                }
                 return emptyMap()
             }
             val guidance = if (settings.relayPromptEnabled) OpenCodeRelayPromptPlugin.ideGuidance() else null
-            runInterruptible(Dispatchers.IO) {
-                TuiSessionPlugin.uninstall(OpenCodeProcessEnvironment.tuiConfigDirectory(executablePath, environment))
-            }
             val preparedBridge = TuiSessionBridge(scope) { selection ->
                 scope.launch {
                     val sessionId = selection.sessionId
@@ -101,7 +94,9 @@ internal class TuiSessionSync(
                     }
                 }
             }
-            runInterruptible(Dispatchers.IO) { TuiSessionPlugin.install(projectDirectory) }
+            runInterruptible(Dispatchers.IO) {
+                TuiSessionPlugin.install(OpenCodeProcessEnvironment.tuiConfigDirectory(executablePath, environment))
+            }
             refreshGitStatus()
             preparedBridge.environment + ("RELAY_IDE_CONTEXT" to JsonObject().apply {
                 addProperty("directory", projectDirectory.toString())
@@ -121,9 +116,6 @@ internal class TuiSessionSync(
                 "Unable to prepare the bundled Relay companion. The terminal can still be used independently.",
                 NotificationType.ERROR,
             )
-            // Release an already-loaded gate before removing its discoverable entry points.
-            setGuidance(null)
-            runInterruptible(Dispatchers.IO) { TuiSessionPlugin.uninstall(projectDirectory.resolve(".opencode")) }
             emptyMap()
         }
     }
