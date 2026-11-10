@@ -47,8 +47,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
         fun getInstance(project: Project): OpenCodeToolWindowPanel? =
             ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)
                 ?.contentManagerIfCreated?.contents
-                ?.mapNotNull { it.component as? OpenCodeToolWindowPanel }
-                ?.firstOrNull()
+                ?.firstNotNullOfOrNull { it.component as? OpenCodeToolWindowPanel }
 
         /** Installs a theme-adaptive, 1px divider on [pane] so it matches the IDE border color. */
         fun applyThemedDivider(pane: JSplitPane) {
@@ -206,17 +205,17 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
             if (splitPane.dividerSize > 0) {
                 expandedDividerLocation = splitPane.dividerLocation
             }
-            collapseSplit(showTopSection = false, dividerLocation = 0)
+            collapseSplit()
         }
 
         sessionsPanel.setAreaVisible(toolWindowVisible && reviewPanel.isVisible)
         buildContent()
     }
 
-    private fun collapseSplit(showTopSection: Boolean, dividerLocation: Int) {
-        reviewPanel.isVisible = showTopSection
+    private fun collapseSplit() {
+        reviewPanel.isVisible = false
         splitPane.dividerSize = 0
-        splitPane.dividerLocation = dividerLocation
+        splitPane.dividerLocation = 0
     }
 
     private fun restoreSplitView() {
@@ -225,10 +224,6 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
             splitPane.dividerSize = JBUI.scale(2)
             splitPane.dividerLocation = expandedDividerLocation ?: -1
         }
-    }
-
-    fun focusTerminal() {
-        tuiPanel.focusTerminal()
     }
 
     val isTerminalRunning: Boolean

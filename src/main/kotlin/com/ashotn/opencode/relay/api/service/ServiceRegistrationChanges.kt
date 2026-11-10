@@ -11,6 +11,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds.*
+import kotlin.time.Duration.Companion.seconds
 
 internal fun serviceRegistrationChanges(file: Path) = flow {
     while (currentCoroutineContext().isActive) {
@@ -35,6 +36,6 @@ internal fun serviceRegistrationChanges(file: Path) = flow {
             // Discovery can still retry while the registration directory is unavailable.
             emit(Unit)
         }
-        delay(1_000)
+        delay(1.seconds)
     }
 }.flowOn(Dispatchers.IO)

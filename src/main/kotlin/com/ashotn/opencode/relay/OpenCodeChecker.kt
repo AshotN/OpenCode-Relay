@@ -140,12 +140,8 @@ object OpenCodeChecker {
             ?.takeIf { it.isNotBlank() }
     }
 
-    private fun isCandidateFile(candidate: File): Boolean {
-        if (!candidate.exists() || !candidate.isFile) {
-            return false
-        }
-        return SystemInfo.isWindows || candidate.canExecute()
-    }
+    private fun isCandidateFile(candidate: File): Boolean =
+        candidate.isFile && (SystemInfo.isWindows || candidate.canExecute())
 
     private fun validateCandidate(path: String, environmentVariables: Map<String, String>): OpenCodeInfo? {
         val version = getVersion(path, environmentVariables) ?: return null
@@ -153,7 +149,7 @@ object OpenCodeChecker {
     }
 
     private fun getVersion(path: String, environmentVariables: Map<String, String>): String? {
-        val result = runCommand(path, "--version", environmentVariables) ?: return null
+        val result = runCommand(path, environmentVariables) ?: return null
 
         if (result.timedOut) {
             log.warn("OpenCode --version timed out for: $path")
@@ -185,15 +181,15 @@ object OpenCodeChecker {
         Regex("^opencode v(2\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?)$")
             .matchEntire(output.trim())?.groupValues?.get(1)
 
-    private fun runCommand(path: String, arg: String, environmentVariables: Map<String, String>): CommandResult? {
+    private fun runCommand(path: String, environmentVariables: Map<String, String>): CommandResult? {
         return try {
-            val process = ProcessBuilder(path, arg)
+            val process = ProcessBuilder(path, "--version")
                 .redirectErrorStream(true)
                 .apply { OpenCodeProcessEnvironment.configure(this, environmentVariables) }
                 .start()
 
             var output = ""
-            val readerThread = thread(start = true, isDaemon = true, name = "opencode-checker-$arg") {
+            val readerThread = thread(start = true, isDaemon = true, name = "opencode-checker-version") {
                 output = process.inputStream.bufferedReader().use { it.readText() }
             }
 
@@ -208,12 +204,12 @@ object OpenCodeChecker {
 
             readerThread.join(OUTPUT_JOIN_TIMEOUT_MILLIS)
             if (readerThread.isAlive) {
-                log.warn("OpenCode command output reader did not finish for: $path $arg")
+                log.warn("OpenCode command output reader did not finish for: $path --version")
             }
 
             CommandResult(exitCode = process.exitValue(), output = output.trim(), timedOut = false)
         } catch (e: Exception) {
-            log.warn("Failed to run command '$arg' for: $path", e)
+            log.warn("Failed to run command '--version' for: $path", e)
             null
         }
     }
