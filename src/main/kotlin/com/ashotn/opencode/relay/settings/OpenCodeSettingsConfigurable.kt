@@ -51,7 +51,6 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
             }
             .createPanel()
         loadSettings()
-        val settings = OpenCodeSettings.getInstance(project)
         executablePathField = TextFieldWithBrowseButton().apply {
             addBrowseFolderListener(
                 project,
@@ -88,7 +87,6 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
                         .comment("Last turn with changes, regardless of Files scope.")
                 }
             }
-            // Unported settings are read-only: Apply must not overwrite their saved values.
             group("Relay Companion") {
                 lateinit var companion: Cell<JBCheckBox>
                 row {
@@ -120,20 +118,6 @@ class OpenCodeSettingsConfigurable(private val project: Project) : BoundConfigur
                             .comment("Requires IntelliJ Platform 2026.2 or newer.")
                     }
                 }.bind(::terminalEngine)
-            }
-            group("Diagnostics") {
-                row {
-                    checkBox("Enable diff trace logging")
-                        .bindSelected({ settings.diffTraceEnabled }, {})
-                        .enabled(false)
-                        .comment("Awaiting V2 support. Saved value retained.")
-                }
-                row {
-                    checkBox("Include historical diffs in trace")
-                        .bindSelected({ settings.diffTraceHistoryEnabled }, {})
-                        .enabled(false)
-                        .comment("Awaiting V2 support. Saved value retained.")
-                }
             }
             group("Links") {
                 row("GitHub:") {

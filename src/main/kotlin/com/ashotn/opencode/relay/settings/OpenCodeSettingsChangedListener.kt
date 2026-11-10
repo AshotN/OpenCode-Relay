@@ -17,8 +17,6 @@ data class OpenCodeSettingsSnapshot(
     val relayCompanionEnabled: Boolean,
     val relayPromptEnabled: Boolean,
     val autoConnectJetBrainsMcp: Boolean,
-    val diffTraceEnabled: Boolean,
-    val diffTraceHistoryEnabled: Boolean,
     val inlineTerminalEnabled: Boolean,
     val sessionsSectionVisible: Boolean,
     val terminalEngine: OpenCodeSettings.TerminalEngine,

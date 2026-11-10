@@ -46,8 +46,6 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
         var relayCompanionEnabled: Boolean = true,
         var relayPromptEnabled: Boolean = true,
         var autoConnectJetBrainsMcp: Boolean = true,
-        var diffTraceEnabled: Boolean = false,
-        var diffTraceHistoryEnabled: Boolean = false,
         var inlineTerminalEnabled: Boolean = true,
         var sessionsSectionVisible: Boolean = true,
         var terminalEngine: TerminalEngine = TerminalEngine.CLASSIC,
@@ -140,22 +138,10 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
             state.relayPromptEnabled = value
         }
 
-    var diffTraceEnabled: Boolean
-        get() = state.diffTraceEnabled
-        set(value) {
-            state.diffTraceEnabled = value
-        }
-
     var autoConnectJetBrainsMcp: Boolean
         get() = state.autoConnectJetBrainsMcp
         set(value) {
             state.autoConnectJetBrainsMcp = value
-        }
-
-    var diffTraceHistoryEnabled: Boolean
-        get() = state.diffTraceHistoryEnabled
-        set(value) {
-            state.diffTraceHistoryEnabled = value
         }
 
     var inlineTerminalEnabled: Boolean
@@ -205,8 +191,6 @@ fun OpenCodeSettings.State.toSnapshot(): OpenCodeSettingsSnapshot = OpenCodeSett
     relayCompanionEnabled = relayCompanionEnabled,
     relayPromptEnabled = relayPromptEnabled,
     autoConnectJetBrainsMcp = autoConnectJetBrainsMcp,
-    diffTraceEnabled = diffTraceEnabled,
-    diffTraceHistoryEnabled = diffTraceHistoryEnabled,
     inlineTerminalEnabled = inlineTerminalEnabled,
     sessionsSectionVisible = sessionsSectionVisible,
     terminalEngine = terminalEngine,
