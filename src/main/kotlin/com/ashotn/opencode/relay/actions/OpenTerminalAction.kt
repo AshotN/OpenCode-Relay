@@ -95,6 +95,7 @@ class OpenTerminalAction(
             "x-terminal-emulator" to "-e",
             // Otherwise try common desktop terminals.
             "gnome-terminal" to "--",
+            "ghostty" to "-e",
             "konsole" to "-e",
             "xfce4-terminal" to "-x",
             // Fall back to xterm when no desktop terminal is available.
