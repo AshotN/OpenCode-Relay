@@ -147,7 +147,7 @@ internal class SessionReviewController(
                     }
 
                     if (event.data.getStringOrNull("sessionID") != current.id) return@collect
-                    if (event.type != "session.moved" && event.directory != null && event.directory != current.directory) return@collect
+                    if (event.type != "session.moved" && event.directory != null && !event.isForDirectory(current.directory)) return@collect
 
                     if (event.type == "session.deleted") {
                         selectSession(null)

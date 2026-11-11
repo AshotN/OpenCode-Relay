@@ -12,6 +12,8 @@ internal object Endpoints {
 
     fun events(): ApiEndpoint = ApiEndpoint(HttpMethod.GET, "/api/event")
 
+    fun reloadLocations(): ApiEndpoint = ApiEndpoint(HttpMethod.POST, "/api/location/reload")
+
     fun config(directory: String): ApiEndpoint = ApiEndpoint(
         HttpMethod.GET, withQuery("/api/config", "location[directory]" to directory),
     )

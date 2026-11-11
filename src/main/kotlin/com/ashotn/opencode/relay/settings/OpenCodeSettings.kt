@@ -3,6 +3,7 @@ package com.ashotn.opencode.relay.settings
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.components.*
 import com.intellij.openapi.project.Project
+import com.intellij.util.xmlb.annotations.OptionTag
 
 @Service(Service.Level.PROJECT)
 @State(
@@ -31,6 +32,8 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
 
     data class State(
         var serverEnvironmentVariables: MutableList<EnvironmentVariable> = mutableListOf(),
+        // Ignore the V1 saved path so upgrades return to V2 executable discovery.
+        @field:OptionTag("v2ExecutablePath")
         var executablePath: String = "",
         var inlineDiffEnabled: Boolean = true,
         var relayCompanionEnabled: Boolean = true,

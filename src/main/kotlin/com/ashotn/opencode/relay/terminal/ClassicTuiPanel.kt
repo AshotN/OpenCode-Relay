@@ -89,13 +89,8 @@ class ClassicTuiPanel(
             val workingDir = project.basePath ?: System.getProperty("user.home")
             val environmentVariables = OpenCodeSettings.getInstance(project)
                 .processEnvironmentVariables(environmentOverrides)
-            val command = OpenCodeProcessEnvironment.tuiCommand(executablePath, workingDir, environmentVariables)
-
             val runner = ClipboardAwareTerminalRunner(project)
-            val startupOptions = ShellStartupOptions.Builder()
-                .workingDirectory(workingDir)
-                .shellCommand(command)
-                .build()
+            val startupOptions = OpenCodeProcessEnvironment.tuiStartupOptions(executablePath, workingDir, environmentVariables)
 
             val widget = runner.startShellTerminalWidget(this, startupOptions, true)
             terminalWidget = widget

@@ -165,7 +165,7 @@ internal class SessionTreeController(
                     return@collect
                 }
                 if (event.type == "session.created") {
-                    if (event.directory != project.basePath) return@collect
+                    if (!event.isForDirectory(project.basePath)) return@collect
                     val parentId = event.data.getStringOrNull("parentID")
                     if (parentId == null) {
                         val previous = requestJob
@@ -182,7 +182,7 @@ internal class SessionTreeController(
                     pendingSessionId?.let { loadSessionPath(it, reveal = true) }
                     return@collect
                 }
-                if (event.directory != null && event.directory != project.basePath) return@collect
+                if (event.directory != null && !event.isForDirectory(project.basePath)) return@collect
                 val id = event.data.getStringOrNull("sessionID") ?: return@collect
                 if (event.type == "session.renamed") {
                     val title = event.data.getStringOrNull("title") ?: return@collect

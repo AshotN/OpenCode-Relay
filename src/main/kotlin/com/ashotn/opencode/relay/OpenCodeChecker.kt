@@ -23,15 +23,12 @@ object OpenCodeChecker {
     private val osSpecificInstallLocations: List<String>
         get() = when {
             SystemInfo.isWindows -> {
-                val localAppData = System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
                 val appData = System.getenv("APPDATA")?.takeIf { it.isNotBlank() }
                 buildList {
-                    localAppData?.let {
-                        add("$it\\OpenCode\\opencode-cli.exe")
-                    }
                     appData?.let {
                         add("$it\\npm\\opencode")
                         add("$it\\npm\\opencode.cmd")
+                        addAll(desktopInstallLocations(it, "opencode-cli.exe"))
                     }
                 }
             }
@@ -42,15 +39,18 @@ object OpenCodeChecker {
                     add("/usr/local/bin/opencode")    // Homebrew (Intel Mac)
                     add("/opt/homebrew/bin/opencode") // Homebrew (Apple Silicon)
                     home?.let {
+                        add("$it/.opencode/bin/opencode")
                         add("$it/.local/bin/opencode")
                         add("$it/.bun/bin/opencode")
                         add("$it/.npm-global/bin/opencode")
+                        addAll(desktopInstallLocations("$it/Library/Application Support", "opencode-cli"))
                     }
                 }
             }
 
             SystemInfo.isLinux -> {
                 val home = System.getProperty("user.home")?.takeIf { it.isNotBlank() }
+                val appData = System.getenv("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() } ?: home?.let { "$it/.config" }
                 buildList {
                     add("/usr/bin/opencode")
                     home?.let {
@@ -59,11 +59,17 @@ object OpenCodeChecker {
                         add("$it/.bun/bin/opencode")
                         add("$it/.npm-global/bin/opencode")
                     }
+                    appData?.let { addAll(desktopInstallLocations(it, "opencode-cli")) }
                 }
             }
 
             else -> emptyList()
         }
+
+    // shortcut: Desktop candidates are unsorted; order them only if retained versions cause issues.
+    internal fun desktopInstallLocations(appData: String, executableName: String): List<String> =
+        File(appData, "ai.opencode.desktop/cli").listFiles { file -> file.isDirectory }
+            ?.map { File(it, executableName).path }.orEmpty()
 
     /**
      * Returns an [OpenCodeInfo] containing the resolved path and version of the `opencode`
@@ -102,7 +108,7 @@ object OpenCodeChecker {
     private fun autoResolve(environmentVariables: Map<String, String>): OpenCodeInfo? {
         val executableNames =
             if (SystemInfo.isWindows) {
-                listOf("opencode", "opencode.cmd", "opencode-cli.exe")
+                listOf("opencode", "opencode.exe", "opencode.cmd", "opencode-cli.exe")
             } else {
                 listOf("opencode")
             }

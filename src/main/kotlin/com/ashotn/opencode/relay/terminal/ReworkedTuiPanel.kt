@@ -22,7 +22,6 @@ import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
 import com.jediterm.core.util.TermSize
 import kotlinx.coroutines.launch
-import org.jetbrains.plugins.terminal.ShellStartupOptions
 import java.awt.BorderLayout
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CancellationException
@@ -89,9 +88,8 @@ class ReworkedTuiPanel(
                 .requestFocus(false)
                 .tabName("OpenCode Relay")
                 .shellCommand(command)
-            val startupOptions = ShellStartupOptions.Builder()
-                .workingDirectory(workingDir)
-                .shellCommand(command)
+            val startupOptions = OpenCodeProcessEnvironment.tuiStartupOptions(executablePath, workingDir, environmentVariables)
+                .builder()
                 .initialTermSize(TermSize(80, 20))
                 .build()
             val pendingOsc52Session = AtomicReference<ReworkedOsc52Session?>()

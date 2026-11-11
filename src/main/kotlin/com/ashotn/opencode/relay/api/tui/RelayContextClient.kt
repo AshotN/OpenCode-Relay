@@ -4,6 +4,7 @@ import com.ashotn.opencode.relay.api.Endpoints
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
+import com.ashotn.opencode.relay.api.transport.map
 import com.ashotn.opencode.relay.api.transport.OpenCodeHttpTransport
 import com.ashotn.opencode.relay.api.transport.mapJsonObjectResponse
 import com.ashotn.opencode.relay.api.transport.withParseContext
@@ -13,6 +14,11 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 
 internal class RelayContextClient(private val transport: OpenCodeHttpTransport = OpenCodeHttpTransport()) {
+    fun reloadLocations(connection: OpenCodeConnection): ApiResult<Unit> {
+        val endpoint = Endpoints.reloadLocations()
+        return transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, "").map { }
+    }
+
     fun checkGit(connection: OpenCodeConnection): ApiResult<Boolean> {
         val endpoint = Endpoints.relayGitCheck(connection.directory)
         val response = transport.post(connection.url.resolve(endpoint.path), connection.authorizationHeader, """{"input":null}""")

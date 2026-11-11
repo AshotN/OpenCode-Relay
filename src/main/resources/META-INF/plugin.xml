@@ -31,7 +31,7 @@
         <colorSettingsPage implementation="com.ashotn.opencode.relay.settings.OpenCodeColorSettingsPage"/>
         <additionalTextAttributes scheme="Default" file="colors/OpenCodeRelayDefault.xml"/>
         <additionalTextAttributes scheme="Darcula" file="colors/OpenCodeRelayDarcula.xml"/>
-        <backgroundPostStartupActivity implementation="com.ashotn.opencode.relay.OpenCodeStartupActivity"/>
+        <postStartupActivity implementation="com.ashotn.opencode.relay.OpenCodeStartupActivity"/>
         <consoleFilterProvider
                 implementation="com.ashotn.opencode.relay.terminal.OpenCodeFileMentionFilterProvider"/>
     </extensions>

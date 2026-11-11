@@ -60,7 +60,7 @@ internal class OpenCodeFileSync(
 
     private fun isRefreshHint(event: OpenCodeEvent): Boolean {
         if (event.type == "server.connected") return true
-        if (event.directory != directory) return false
+        if (!event.isForDirectory(directory)) return false
         return when (event.type) {
             "session.tool.success", "session.tool.failed", "session.step.ended", "session.step.failed",
             "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted",

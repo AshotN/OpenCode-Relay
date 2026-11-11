@@ -7,18 +7,22 @@ import com.ashotn.opencode.relay.api.event.OpenCodeEventService
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.transport.ApiResult
+import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.flatMap
+import com.ashotn.opencode.relay.api.transport.map
 import com.ashotn.opencode.relay.api.tui.RelayContextClient
 import com.ashotn.opencode.relay.api.tui.TuiSessionBridge
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
 import com.ashotn.opencode.relay.tui.TuiSessionPlugin
 import com.ashotn.opencode.relay.util.showNotification
+import com.ashotn.opencode.relay.toolwindow.GitAvailabilityBanner.Status
 import com.google.gson.JsonObject
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -31,6 +35,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.nio.file.Path
+import java.nio.file.Files
 
 internal class TuiSessionSync(
     private val project: Project,
@@ -43,9 +48,26 @@ internal class TuiSessionSync(
     private var bridge: TuiSessionBridge? = null
     private var guidanceJob: Job? = null
     private var gitCheckJob: Job? = null
+    private var gitRefreshRequired = false
+    private var gitReloadInProgress = false
     private var launch = Any()
 
+    internal var confirmGitRefresh: () -> Boolean = {
+        Messages.showYesNoDialog(
+            project,
+            "Git is now initialized for this project. Refresh OpenCode to enable change tracking, diffs, and undo for new edits.\n\n" +
+                "This may also affect OpenCode in other IDE windows or OpenCode Desktop using the same background service. " +
+                "Pending questions and permission requests will be cancelled.\n\n" +
+                "Your files and conversations won't be deleted. The service will keep running.",
+            "Refresh OpenCode?",
+            "Refresh OpenCode",
+            "Cancel",
+            Messages.getWarningIcon(),
+        ) == Messages.YES
+    }
+
     init {
+        gitBanner.onCheckAgain = { refreshGitStatus(userRequested = true) }
         sessions.onSessionChosen = { selected ->
             if (selected == null) {
                 bridge?.discardPendingSelections()
@@ -87,7 +109,7 @@ internal class TuiSessionSync(
             guidanceJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 events.collect { event ->
                     if (event.type == "server.connected" ||
-                        event.type == "plugin.updated" && event.directory == projectDirectory.toString()
+                        event.type == "plugin.updated" && event.isForDirectory(projectDirectory.toString())
                     ) {
                         setGuidance(guidance)
                         refreshGitStatus()
@@ -120,16 +142,59 @@ internal class TuiSessionSync(
         }
     }
 
-    private fun refreshGitStatus() {
+    private fun refreshGitStatus(userRequested: Boolean = false) {
+        if (gitReloadInProgress) return
         gitCheckJob?.cancel()
+        gitBanner.setChecking(true)
         gitCheckJob = scope.launch {
-            val result = runInterruptible(Dispatchers.IO) {
-                readConnection().flatMap { connection ->
-                    connection?.let { RelayContextClient().checkGit(it) } ?: ApiResult.Success(null)
+            try {
+                val result = runInterruptible(Dispatchers.IO) {
+                    readConnection().flatMap { connection ->
+                        connection?.let {
+                            RelayContextClient().checkGit(it).map { available ->
+                                when {
+                                    !available -> Status.GIT_UNAVAILABLE
+                                    generateSequence(Path.of(requireNotNull(project.basePath))) { it.parent }
+                                        .none { Files.exists(it.resolve(".git")) } -> Status.NO_REPOSITORY
+                                    else -> Status.READY
+                                }
+                            }
+                        } ?: ApiResult.Success(null)
+                    }
                 }
+                if (project.isDisposed) return@launch
+                // A failed check is unknown, not evidence that Git is missing.
+                var status = (result as? ApiResult.Success)?.value
+                if (status == Status.NO_REPOSITORY) gitRefreshRequired = true
+                if (status == Status.READY && gitRefreshRequired) status = Status.REFRESH_REQUIRED
+                gitBanner.showStatus(status)
+                if (userRequested && status == Status.REFRESH_REQUIRED && confirmGitRefresh()) {
+                    gitReloadInProgress = true
+                    val reload = try {
+                        runInterruptible(Dispatchers.IO) {
+                            readConnection().flatMap { connection ->
+                                connection?.let { RelayContextClient().reloadLocations(it) }
+                                    ?: ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+                            }
+                        }
+                    } finally {
+                        gitReloadInProgress = false
+                    }
+                    if (project.isDisposed) return@launch
+                    if (reload is ApiResult.Success) {
+                        gitRefreshRequired = false
+                        gitBanner.showStatus(Status.READY)
+                    } else {
+                        project.showNotification(
+                            "Could not refresh OpenCode",
+                            "Git is initialized, but OpenCode could not refresh its Git support. Click Check again to retry.",
+                            NotificationType.ERROR,
+                        )
+                    }
+                }
+            } finally {
+                if (!project.isDisposed) gitBanner.setChecking(false)
             }
-            // A failed RPC leaves Git availability unknown; it is not evidence that Git is missing.
-            if (!project.isDisposed) gitBanner.showStatus((result as? ApiResult.Success)?.value)
         }
     }
 
@@ -156,6 +221,7 @@ internal class TuiSessionSync(
     }
 
     override fun dispose() {
+        gitBanner.onCheckAgain = null
         stop()
         gitBanner.showStatus(null)
         scope.cancel()

@@ -5,6 +5,7 @@ import com.intellij.execution.process.OSProcessHandler
 import com.intellij.execution.process.ProcessOutput
 import com.intellij.openapi.util.SystemInfo
 import com.intellij.util.EnvironmentUtil
+import org.jetbrains.plugins.terminal.ShellStartupOptions
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -51,6 +52,20 @@ internal object OpenCodeProcessEnvironment {
         } catch (_: InvalidPathException) {
             throw IllegalArgumentException(error)
         }
+    }
+
+    fun tuiStartupOptions(
+        executablePath: String,
+        workingDirectory: String,
+        environmentVariables: Map<String, String>,
+    ): ShellStartupOptions {
+        val environment = linkedMapOf<String, String>()
+        applyEnvironmentVariables(environment, environmentVariables)
+        return ShellStartupOptions.Builder()
+            .workingDirectory(workingDirectory)
+            .shellCommand(listOf(executablePath, workingDirectory))
+            .envVariables(environment)
+            .build()
     }
 
     fun tuiCommand(

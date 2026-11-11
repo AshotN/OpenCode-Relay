@@ -53,7 +53,7 @@ internal class JetBrainsMcpController(
         )
         scope.launch {
             events.collect { event ->
-                if (event.type == "server.connected" || event.directory == project.basePath &&
+                if (event.type == "server.connected" || event.isForDirectory(project.basePath) &&
                     event.type in setOf("plugin.updated", "config.updated", "location.shutdown")
                 ) refresh()
             }
