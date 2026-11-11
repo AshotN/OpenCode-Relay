@@ -15,14 +15,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 
-@Suppress("UNUSED_PARAMETER")
 class EventStreamClient(
     private val connectTimeoutMs: Int = 5_000,
-    readTimeoutMs: Int = 0,
-    authorizationHeaderProvider: () -> String? = { null },
 ) {
-    class AuthenticationException(message: String) : IOException(message)
-
     private val httpClient by lazy {
         HttpClient.newBuilder()
             .connectTimeout(Duration.ofMillis(connectTimeoutMs.toLong()))
@@ -65,9 +60,4 @@ class EventStreamClient(
         if (error is IOException) emit(ApiResult.Failure(ApiError.NetworkError("Event stream disconnected", error)))
         else throw error
     }.flowOn(Dispatchers.IO)
-
-    // shortcut: V1 signatures are compile-only stubs; remove when the retained SseClient is ported/deleted.
-    fun consume(port: Int, onLine: (String) -> Unit): Unit = throw IOException("V1 SSE transport is disconnected")
-
-    fun disconnect() = Unit
 }

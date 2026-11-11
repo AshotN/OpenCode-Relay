@@ -8,12 +8,6 @@ internal fun JsonObject.getStringOrNull(key: String): String? {
     return element.asString
 }
 
-internal fun JsonObject.getIntOrNull(key: String): Int? {
-    val element = get(key) ?: return null
-    if (!element.isJsonPrimitive || !element.asJsonPrimitive.isNumber) return null
-    return runCatching { element.asInt }.getOrNull()
-}
-
 internal fun JsonObject.getObjectOrNull(key: String): JsonObject? {
     val element = get(key) ?: return null
     if (!element.isJsonObject) return null

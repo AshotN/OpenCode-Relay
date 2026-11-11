@@ -50,11 +50,6 @@ enum class ActionStrings(
         description = "Append selected file and folder references to OpenCode TUI",
         disabledDescription = "OpenCode must be running to send selected items",
     ),
-    RESET_PLUGIN(
-        text = "Reset OpenCode Relay",
-        description = "Disconnect from the server, reset all plugin state, and reconnect",
-        disabledDescription = "Reset is only available when OpenCode is running or starting",
-    ),
     DELETE_SESSION(
         text = "Delete Session",
         description = "Delete the selected session",

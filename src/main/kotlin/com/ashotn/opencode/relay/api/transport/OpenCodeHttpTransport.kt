@@ -9,11 +9,9 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 
-@Suppress("UNUSED_PARAMETER")
 class OpenCodeHttpTransport(
     defaultConnectTimeoutMs: Int = 3_000,
     private val defaultReadTimeoutMs: Int = 5_000,
-    authorizationHeaderProvider: () -> String? = { null },
 ) {
     private val httpClient = HttpClient.newBuilder()
         .connectTimeout(Duration.ofMillis(defaultConnectTimeoutMs.toLong()))
@@ -74,33 +72,6 @@ class OpenCodeHttpTransport(
             ApiResult.Failure(ApiError.NetworkError(e.message ?: "Network I/O error", e))
         }
 
-    // shortcut: V1 signatures/auth parameter are compile-only stubs; remove as retained clients are ported.
-    fun get(
-        port: Int,
-        path: String,
-        accept: String = APPLICATION_JSON,
-    ): ApiResult<String?> = V1_DISCONNECTED
-
-    fun post(
-        port: Int,
-        path: String,
-        payload: String,
-        accept: String = APPLICATION_JSON,
-    ): ApiResult<String?> = V1_DISCONNECTED
-
-    fun patch(
-        port: Int,
-        path: String,
-        payload: String,
-        accept: String = APPLICATION_JSON,
-    ): ApiResult<String?> = V1_DISCONNECTED
-
-    fun delete(
-        port: Int,
-        path: String,
-        accept: String = APPLICATION_JSON,
-    ): ApiResult<String?> = V1_DISCONNECTED
-
     fun parseJsonObject(body: String?): ApiResult<JsonObject> {
         if (body.isNullOrBlank()) {
             return ApiResult.Failure(ApiError.ParseError("Response body is empty"))
@@ -130,6 +101,5 @@ class OpenCodeHttpTransport(
 
     companion object {
         const val APPLICATION_JSON = "application/json"
-        private val V1_DISCONNECTED = ApiResult.Failure(ApiError.NetworkError("V1 API transport is disconnected"))
     }
 }
