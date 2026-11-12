@@ -4,10 +4,7 @@ import com.ashotn.opencode.relay.api.session.SessionChangeScope
 import com.ashotn.opencode.relay.api.session.SessionFileChange
 import com.ashotn.opencode.relay.api.session.SessionFileStatus
 import com.ashotn.opencode.relay.api.session.SessionListItem
-import com.intellij.diff.DiffContentFactory
 import com.intellij.diff.editor.DiffEditorTabFilesManager
-import com.intellij.diff.editor.SimpleDiffVirtualFile
-import com.intellij.diff.requests.SimpleDiffRequest
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
@@ -17,8 +14,8 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
-import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
@@ -62,6 +59,7 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private var diffJob: Job? = null
     private var session: SessionListItem? = null
+    private val diffOwner = Any()
 
     private var loading = false
     var onRefreshRequested: () -> Unit = {}
@@ -121,6 +119,21 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
         override fun actionPerformed(e: AnActionEvent) = openSelectedDiff()
     }
 
+    private val compareBeforeAction = object : DumbAwareAction(
+        "Compare Before with Current File",
+        "Compare the recorded Before snapshot with the editable current file",
+        AllIcons.Actions.Diff,
+    ) {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = files.selectedValue?.let { it !in unavailableChanges } == true &&
+                    scope.isActive && !loading && diffJob?.isActive != true && selectedSource() != null
+        }
+
+        override fun actionPerformed(e: AnActionEvent) = openSelectedDiff(compareWithCurrent = true)
+    }
+
     private val toolbar = ActionManager.getInstance()
         .createActionToolbar(
             "OpenCode.FilesHeader", DefaultActionGroup(jumpToSourceAction, openDiffAction, refreshAction), true,
@@ -131,6 +144,7 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
     init {
         scopeSelector.accessibleContext.accessibleName = "Recorded changes scope"
         scopeSelector.addActionListener {
+            diffJob?.cancel()
             model.clear()
             unavailableChanges.clear()
             onScopeChanged()
@@ -161,7 +175,7 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
         files.addListSelectionListener { toolbar.updateActionsAsync() }
         ListUiUtil.Selection.installSelectionOnRightClick(files)
         PopupHandler.installPopupMenu(
-            files, DefaultActionGroup(jumpToSourceAction, openDiffAction), ActionPlaces.POPUP,
+            files, DefaultActionGroup(jumpToSourceAction, openDiffAction, compareBeforeAction), ActionPlaces.POPUP,
         )
         jumpToSourceAction.registerCustomShortcutSet(CommonShortcuts.getEditSource(), files, this)
         openDiffAction.registerCustomShortcutSet(CommonShortcuts.ENTER, files, this)
@@ -214,6 +228,10 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
     private fun selectedSource(): VirtualFile? {
         val selected = session ?: return null
         val change = files.selectedValue ?: return null
+        return sourceFor(selected, change)
+    }
+
+    private fun sourceFor(selected: SessionListItem, change: SessionFileChange): VirtualFile? {
         if (change.status == SessionFileStatus.DELETED) return null
 
         val directory = LocalFileSystem.getInstance().findFileByPath(selected.directory) ?: return null
@@ -232,13 +250,22 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
         return LocalFileSystem.getInstance().findFileByNioFile(path)?.takeUnless { it.isDirectory }
     }
 
-    private fun openSelectedDiff() {
+    private fun openSelectedDiff(compareWithCurrent: Boolean = false) {
         val selected = session ?: return
         val change = files.selectedValue ?: return
         if (change in unavailableChanges) return
         if (project.isDisposed || !scope.isActive || loading || diffJob?.isActive == true) return
 
-        val scopeLabel = scopeSelector.selectedItem as String
+        val context = SessionDiffContext(selected.id, changeScope)
+        val source = selectedSource()
+        if (compareWithCurrent && source == null) return
+        val existing = openDiffFiles().firstOrNull {
+            it.context == context && it.nativePath == change.file && it.compareWithCurrent == compareWithCurrent
+        }
+        if (existing != null) {
+            DiffEditorTabFilesManager.getInstance(project).showDiffFile(existing, true, true)
+            return
+        }
         diffJob = scope.launch {
             toolbar.updateActionsAsync()
 
@@ -252,26 +279,48 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
                     return@launch
                 }
 
-                val factory = DiffContentFactory.getInstance()
-                val fileType = FileTypeManager.getInstance().getFileTypeByFileName(change.file.substringAfterLast('/'))
-                val request = SimpleDiffRequest(
-                    "${change.file} — $scopeLabel — ${selected.displayTitle} [${selected.id}]",
-                    factory.create(project, diff.before, fileType),
-                    factory.create(project, diff.after, fileType),
-                    "Before — $scopeLabel",
-                    "After — $scopeLabel",
-                )
-
+                val file = SessionDiffFile(diffOwner, selected, context, change.file, compareWithCurrent)
+                file.update(project, diff, source?.takeIf { it.isValid })
                 DiffEditorTabFilesManager.getInstance(project)
-                    .showDiffFile(SimpleDiffVirtualFile(request), true, true)
+                    .showDiffFile(file, true, true)
             } finally {
                 toolbar.updateActionsAsync()
             }
         }
     }
 
+    fun openDiffFiles(): List<SessionDiffFile> = FileEditorManager.getInstance(project).openFiles
+        .filterIsInstance<SessionDiffFile>().filter { it.owner === diffOwner }
+
+    fun owns(file: VirtualFile) = file is SessionDiffFile && file.owner === diffOwner
+
+    suspend fun updateDiffs(selected: SessionListItem, context: SessionDiffContext, changes: List<SessionFileChange>) {
+        for (file in openDiffFiles().filter { it.live && it.context == context }) {
+            val change = changes.firstOrNull { it.file == file.nativePath }
+            val diff = change?.let { runInterruptible(Dispatchers.IO) { SessionChangeDiff.from(it) } }
+            if (project.isDisposed || file !in openDiffFiles() || !file.live) continue
+            file.session = selected
+            if (change == null) file.unavailable(project, "No recorded changes for this file.")
+            else if (diff == null) file.unavailable(project, "Historical text unavailable. Refresh to retry.")
+            else file.update(project, diff, sourceFor(selected, change))
+        }
+    }
+
+    fun sessionDeleted(sessionId: String) {
+        openDiffFiles().filter { it.context.sessionId == sessionId }.forEach {
+            it.live = false
+            it.unavailable(project, "Session deleted.")
+        }
+    }
+
+    fun closeDiffs() {
+        diffJob?.cancel()
+        openDiffFiles().forEach { FileEditorManager.getInstance(project).closeFile(it) }
+    }
+
     override fun dispose() {
         scope.cancel()
+        if (!project.isDisposed) closeDiffs()
         model.clear()
     }
 }

@@ -121,7 +121,7 @@ class OpenCodeToolWindowPanel(private val project: Project) : JPanel(BorderLayou
                 swapTuiPanelIfEngineChanged()
                 if (!old.inlineTerminalEnabled && new.inlineTerminalEnabled) clientExited = false
                 if (old.serverEnvironmentVariables != new.serverEnvironmentVariables) {
-                    reviewController.selectSession(null)
+                    reviewController.reset()
                     sessionsPanel.reset()
                     stopTerminal()
                     clientExited = false

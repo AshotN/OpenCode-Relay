@@ -15,19 +15,23 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFile
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -42,79 +46,118 @@ internal class SessionReviewController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.EDT)
     private val inlineDiff = SessionInlineDiff(project, readConnection)
     private val api = SessionApiClient()
-    private var requestJob: Job? = null
+    private val requestJobs = mutableMapOf<SessionDiffContext, Job>()
+    private val pendingContexts = mutableSetOf<SessionDiffContext>()
+    private var pendingInline = false
     private var eventJob: Job? = null
     private var liveRefreshJob: Job? = null
     private var session: SessionListItem? = null
-    private var reviewRevision = 0L
 
     init {
         Disposer.register(this, inlineDiff)
         filesPanel.onRefreshRequested = ::refresh
-        filesPanel.onScopeChanged = ::refreshFiles
+        filesPanel.onScopeChanged = {
+            updateReviewContexts()
+            refreshFiles(reviewContexts().filterKeys { it == selectedContext() })
+        }
+        project.messageBus.connect(this).subscribe(
+            FileEditorManagerListener.FILE_EDITOR_MANAGER,
+            object : FileEditorManagerListener {
+                override fun fileClosed(
+                    source: FileEditorManager,
+                    file: VirtualFile
+                ) {
+                    if (filesPanel.owns(file)) {
+                        updateReviewContexts()
+                    }
+                }
+            })
     }
 
     fun selectSession(selected: SessionListItem?) {
         if (session?.id == selected?.id && session?.directory == selected?.directory) return
 
         session = selected
-        requestJob?.cancel()
-        liveRefreshJob?.cancel()
-        liveRefreshJob = null
+        pendingInline = false
         filesPanel.selectSession(selected)
         inlineDiff.selectSession(selected)
-        if (selected == null) {
-            eventJob?.cancel()
-            eventJob = null
-        } else if (eventJob == null && !project.isDisposed && scope.isActive) {
-            startEventListener()
-        } else {
-            refresh()
-        }
+        updateReviewContexts()
+        if (selected != null) refresh()
     }
 
     private fun refresh() {
-        liveRefreshJob?.cancel()
-        liveRefreshJob = null
-        refreshFiles()
+        refreshFiles(reviewContexts().filterKeys { it.sessionId == session?.id })
         inlineDiff.refresh()
     }
 
-    private fun refreshFiles() {
-        requestJob?.cancel()
-        val selected = session ?: return
+    private fun selectedContext() = session?.let { SessionDiffContext(it.id, filesPanel.changeScope) }
+
+    private fun reviewContexts() = buildMap {
+        filesPanel.openDiffFiles().filter { it.live }.forEach { put(it.context, it.session) }
+        session?.let { put(SessionDiffContext(it.id, filesPanel.changeScope), it) }
+    }
+
+    private fun updateReviewContexts() {
+        val needed = reviewContexts().keys
+        requestJobs.keys.filter { it !in needed }.forEach { requestJobs.remove(it)?.cancel() }
+        pendingContexts.retainAll(needed)
+        if (needed.isEmpty()) {
+            eventJob?.cancel()
+            eventJob = null
+            liveRefreshJob?.cancel()
+            liveRefreshJob = null
+            pendingInline = false
+        } else if (eventJob == null && !project.isDisposed && scope.isActive) {
+            eventJob = startEventListener()
+        }
+    }
+
+    fun reset() {
+        requestJobs.values.toList().forEach { it.cancel() }
+        liveRefreshJob?.cancel()
+        filesPanel.closeDiffs()
+        selectSession(null)
+        updateReviewContexts()
+    }
+
+    private fun refreshFiles(contexts: Map<SessionDiffContext, SessionListItem>) {
         if (project.isDisposed || !scope.isActive) return
-
-        filesPanel.showLoading()
-        val selectedScope = filesPanel.changeScope
-        val revision = reviewRevision
-        requestJob = scope.launch {
-            val result = runInterruptible(Dispatchers.IO) {
-                readConnection().flatMap { connection ->
-                    if (connection == null) ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
-                    else api.fetchSessionChanges(connection, selected.id, selectedScope)
-                }
-            }
-            if (project.isDisposed) return@launch
-
-            when (result) {
-                is ApiResult.Success -> {
-                    if (revision != reviewRevision) {
-                        // A live event already made this response obsolete; coalesce one current read instead.
-                        scheduleLiveRefresh()
-                        return@launch
+        for ((context, selected) in contexts) {
+            requestJobs.remove(context)?.cancel()
+            pendingContexts.remove(context)
+            if (context == selectedContext()) filesPanel.showLoading()
+            requestJobs[context] = scope.launch {
+                try {
+                    val result = runInterruptible(Dispatchers.IO) {
+                        readConnection().flatMap { connection ->
+                            if (connection == null) ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+                            else api.fetchSessionChanges(connection, selected.id, context.scope)
+                        }
                     }
-                    filesPanel.showChanges(result.value)
-                }
+                    if (project.isDisposed) return@launch
 
-                is ApiResult.Failure -> {
-                    filesPanel.showUnavailable()
-                    val message = when (val error = result.error) {
-                        is ApiError.HttpError -> "Changes refresh failed (HTTP ${error.statusCode})."
-                        is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
-                        is ApiError.ParseError -> "Changes refresh failed: invalid native response."
+                    when (result) {
+                        is ApiResult.Success -> {
+                            if (context == selectedContext()) filesPanel.showChanges(result.value)
+                            filesPanel.updateDiffs(selected, context, result.value)
+                        }
+
+                        is ApiResult.Failure -> {
+                            val message = when (val error = result.error) {
+                                is ApiError.HttpError -> "Changes refresh failed (HTTP ${error.statusCode})."
+                                is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
+                                is ApiError.ParseError -> "Changes refresh failed: invalid native response."
+                            }
+                            filesPanel.openDiffFiles().filter { it.live && it.context == context }
+                                .forEach { it.unavailable(project, message) }
+                            if (context == selectedContext()) {
+                                filesPanel.showUnavailable()
+                                project.showNotification("Failed to refresh files", message, NotificationType.ERROR)
+                            }
+                        }
                     }
-                    project.showNotification("Failed to refresh files", message, NotificationType.ERROR)
+                } finally {
+                    if (requestJobs[context] === currentCoroutineContext().job) requestJobs.remove(context)
                 }
             }
         }
@@ -124,43 +167,69 @@ internal class SessionReviewController(
         if (liveRefreshJob?.isActive == true) return
         liveRefreshJob = scope.launch {
             delay(250.milliseconds)
-            requestJob?.join()
             filesPanel.awaitDiff()
             inlineDiff.awaitRefresh()
+            val contexts = reviewContexts().filterKeys { it in pendingContexts }
+            val refreshInline = pendingInline
+            pendingInline = false
             liveRefreshJob = null
-            refresh()
+            refreshFiles(contexts)
+            if (refreshInline) inlineDiff.refresh()
         }
     }
 
-    private fun startEventListener() {
-        eventJob = scope.launch {
-            events
-                // Subscribe before the initial read so completion events cannot fall into a gap.
-                .onSubscription { withContext(Dispatchers.EDT) { refresh() } }
-                .filter(::isReviewEvent)
-                .flowOn(Dispatchers.Default)
-                .collect { event ->
-                    val current = session ?: return@collect
+    // Subscribe before the caller fetches; filter streaming events off the UI thread.
+    private fun startEventListener() = scope.launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+        events
+            .filter(::isReviewEvent)
+            .collect { event ->
+                withContext(Dispatchers.EDT) {
                     if (event.type == "server.connected") {
-                        refresh()
-                        return@collect
+                        refreshFiles(reviewContexts())
+                        if (session != null) inlineDiff.refresh()
+                        return@withContext
                     }
 
-                    if (event.data.getStringOrNull("sessionID") != current.id) return@collect
-                    if (event.type != "session.moved" && event.directory != null && !event.isForDirectory(current.directory)) return@collect
+                    val sessionId = event.data.getStringOrNull("sessionID") ?: return@withContext
+                    var affected = reviewContexts().filter { (context, selected) ->
+                        sessionId == context.sessionId &&
+                                (event.type == "session.moved" || event.directory == null || event.isForDirectory(
+                                    selected.directory
+                                ))
+                    }
+                    if (affected.isEmpty()) return@withContext
+
+                    if (event.type == "session.moved" && event.directory != null) {
+                        affected = affected.mapValues { (_, selected) -> selected.copy(directory = event.directory) }
+                        filesPanel.openDiffFiles().forEach { file -> affected[file.context]?.let { file.session = it } }
+                        affected[selectedContext()]?.let {
+                            session = it
+                            filesPanel.selectSession(it)
+                            inlineDiff.selectSession(it)
+                        }
+                    }
 
                     if (event.type == "session.deleted") {
-                        selectSession(null)
-                        return@collect
+                        filesPanel.sessionDeleted(sessionId)
+                        if (session?.id == sessionId) selectSession(null)
+                        updateReviewContexts()
+                        return@withContext
                     }
 
-                    reviewRevision++
-                    if (event.type == "session.step.started") return@collect
+                    affected.keys.forEach { requestJobs.remove(it)?.cancel() }
+                    pendingContexts.addAll(affected.keys)
+                    val selectedAffected = selectedContext() in affected
+                    if (event.type == "session.step.started") return@withContext
 
-                    if (isLiveReviewRefresh(event)) scheduleLiveRefresh()
-                    else refresh()
+                    if (isLiveReviewRefresh(event)) {
+                        pendingInline = pendingInline || selectedAffected
+                        scheduleLiveRefresh()
+                    } else {
+                        refreshFiles(affected)
+                        if (selectedAffected) inlineDiff.refresh()
+                    }
                 }
-        }
+            }
     }
 
     private fun isReviewEvent(event: OpenCodeEvent): Boolean = when (event.type) {
