@@ -20,6 +20,7 @@ import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
+import com.intellij.util.asDisposable
 import com.jediterm.core.util.TermSize
 import kotlinx.coroutines.launch
 import java.awt.BorderLayout
@@ -139,6 +140,9 @@ class ReworkedTuiPanel(
             terminalComponent = detachedTerminal.component
             terminalContentOwner = detachedTerminal.contentOwner
             hyperlinkMouseGuard = installTerminalHyperlinkMouseGuard(detachedTerminal.component)
+            installTerminalFindKeyForwarder(view.coroutineScope.asDisposable(), { view.preferredFocusableComponent }) { text ->
+                view.createSendTextBuilder().send(text)
+            }
             installFileDropTarget(view)
 
             // Watch sessionState flow: when Terminated the shell has exited.

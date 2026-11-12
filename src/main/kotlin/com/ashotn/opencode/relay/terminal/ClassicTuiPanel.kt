@@ -100,6 +100,9 @@ class ClassicTuiPanel(
                     ?.also { panel ->
                         installEmbeddedTerminalDataProvider(project, panel)
                         hyperlinkMouseGuard = installTerminalHyperlinkMouseGuard(panel)
+                        installTerminalFindKeyForwarder(panel, { panel }) { text ->
+                            panel.terminalOutputStream.sendString(text, false)
+                        }
                         installFileDropTarget(panel)
                         installClipboardFilePasteHandler(panel)
                     }
