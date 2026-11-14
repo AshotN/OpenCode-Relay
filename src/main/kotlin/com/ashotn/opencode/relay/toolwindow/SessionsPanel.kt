@@ -14,6 +14,7 @@ import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.toolwindow.SessionTreeController.Children
 import com.ashotn.opencode.relay.toolwindow.SessionTreeController.Existence
 import com.ashotn.opencode.relay.toolwindow.SessionTreeController.SessionNode
+import com.ashotn.opencode.relay.tui.NativeSessionPins
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionManager
@@ -38,6 +39,7 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.EmptyIcon
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import java.awt.BorderLayout
 import java.awt.Color
@@ -50,9 +52,10 @@ import javax.swing.SwingUtilities
 internal class SessionsPanel(
     project: Project,
     events: SharedFlow<OpenCodeEvent> = project.service<OpenCodeEventService>().events,
+    pins: Flow<Set<String>> = project.service<NativeSessionPins>().pins,
     readConnection: () -> ApiResult<OpenCodeConnection?> = { ManagedServiceClient().readConnection(project) },
 ) : JPanel(BorderLayout()), Disposable, UiDataProvider {
-    private val controller = SessionTreeController(project, events, readConnection, ::updateActions)
+    private val controller = SessionTreeController(project, events, pins, readConnection, ::updateActions)
     private val toolbar: ActionToolbar
 
     var onSelectionChanged: (SessionListItem?) -> Unit
@@ -89,6 +92,8 @@ internal class SessionsPanel(
             ) {
                 val node = value as? SessionNode
                 val session = node?.session
+                val pinned = session != null && session.id in controller.pinnedIds
+                val pinDescription = if (pinned) "Pinned" else null
                 val childAgent = if (session?.parentID != null) {
                     session.agent?.takeIf { it.isNotBlank() } ?: "unknown"
                 } else null
@@ -107,14 +112,19 @@ internal class SessionsPanel(
                     else -> ""
                 }
                 val text = session?.displayTitle.orEmpty() + status
-                val attributes = if (session?.isRunning == true && (!selected || !tree.hasFocus())) {
-                    SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, JBColor(Color(0x1565C0), Color(0x90CAF9)))
-                } else SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
+                val attributes = when {
+                    session?.isRunning == true && (!selected || !tree.hasFocus()) ->
+                        SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, JBColor(Color(0x1565C0), Color(0x90CAF9)))
+                    pinned && !selected ->
+                        SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, JBColor(Color(0x806000), Color(0xD4B768)))
+                    else -> SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
+                }
                 append(text, attributes)
-                toolTipText = listOfNotNull(session?.id, agentDescription).joinToString(" — ") + status
+                toolTipText = listOfNotNull(session?.id, pinDescription, agentDescription).joinToString(" — ") + status
                 val activityIcon = if (session?.isRunning == true) AnimatedIcon.Default.INSTANCE else EmptyIcon.ICON_16
                 // Reserve the activity slot so live status changes do not change cached tree row widths.
                 icon = if (agentIcon != null) RowIcon(agentIcon, activityIcon) else activityIcon
+                if (pinned) icon = RowIcon(icon, AllIcons.Nodes.Favorite)
                 getAccessibleContext().apply {
                     accessibleName = text
                     val activity = when (session?.isRunning) {
@@ -122,7 +132,7 @@ internal class SessionsPanel(
                         false -> "Inactive"
                         null -> "Activity unavailable"
                     }
-                    accessibleDescription = listOfNotNull(activity, agentDescription).joinToString("; ")
+                    accessibleDescription = listOfNotNull(activity, pinDescription, agentDescription).joinToString("; ")
                 }
                 border = JBUI.Borders.empty(4, 2)
             }

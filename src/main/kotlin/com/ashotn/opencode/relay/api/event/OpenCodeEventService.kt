@@ -2,9 +2,9 @@ package com.ashotn.opencode.relay.api.event
 
 import com.ashotn.opencode.relay.OpenCodeProcessEnvironment
 import com.ashotn.opencode.relay.api.service.ManagedServiceClient
-import com.ashotn.opencode.relay.api.service.serviceRegistrationChanges
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
 import com.ashotn.opencode.relay.settings.OpenCodeSettingsChangedListener
+import com.ashotn.opencode.relay.util.nativeFileChanges
 import com.ashotn.opencode.relay.util.showNotification
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.components.Service
@@ -37,7 +37,7 @@ internal class OpenCodeEventService(project: Project, scope: CoroutineScope) {
                 null
             }
             if (registration == null) client.events()
-            else serviceRegistrationChanges(registration).flatMapLatest { client.events() }
+            else nativeFileChanges(registration).flatMapLatest { client.events() }
         }
         .shareIn(scope, SharingStarted.WhileSubscribed(), replay = 0)
 

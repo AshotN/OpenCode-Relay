@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ import javax.swing.tree.TreeSelectionModel
 internal class SessionTreeController(
     private val project: Project,
     private val events: SharedFlow<OpenCodeEvent>,
+    private val pins: Flow<Set<String>>,
     private val readConnection: () -> ApiResult<OpenCodeConnection?>,
     private val updateActions: () -> Unit,
 ) : Disposable {
@@ -52,6 +54,7 @@ internal class SessionTreeController(
             }
         var existence = Existence.UNKNOWN
         var childrenState = Children.NEEDS_LOAD
+        var listOrder = 0L
     }
 
     private val root = DefaultMutableTreeNode()
@@ -90,6 +93,9 @@ internal class SessionTreeController(
     private var generation = 0L
     private var connection: OpenCodeConnection? = null
     private var eventJob: Job? = null
+    private var pinJob: Job? = null
+    var pinnedIds: Set<String> = emptySet()
+        private set
 
     private sealed interface ListUpdate {
         data class Renamed(val title: String) : ListUpdate
@@ -154,6 +160,14 @@ internal class SessionTreeController(
 
     fun setAreaVisible(visible: Boolean) {
         if (!visible) return
+        if (pinJob == null) pinJob = scope.launch {
+            pins.collect {
+                if (pinnedIds != it) {
+                    pinnedIds = it
+                    rebuildTree()
+                }
+            }
+        }
         if (eventJob == null) eventJob = scope.launch(start = CoroutineStart.UNDISPATCHED) subscription@{
             events.collect { event ->
                 if (event.type == "server.connected") {
@@ -214,6 +228,9 @@ internal class SessionTreeController(
         requestJob?.cancel()
         eventJob?.cancel()
         eventJob = null
+        pinJob?.cancel()
+        pinJob = null
+        pinnedIds = emptySet()
         cancelPendingSelection()
         invalidateHierarchy()
         initialLoadAttempted = false
@@ -274,6 +291,11 @@ internal class SessionTreeController(
     }
 
     private fun rebuildTree() = updateTree {
+        root.preorderEnumeration().asSequence().filterIsInstance<DefaultMutableTreeNode>().toList().forEach { parent ->
+            parent.children().asSequence().filterIsInstance<SessionNode>()
+                .sortedWith(compareBy<SessionNode> { it.session.id !in pinnedIds }.thenBy { it.listOrder })
+                .toList().forEachIndexed { index, node -> parent.insert(node, index) }
+        }
         model.reload()
         expandedIds.mapNotNull(nodes::get).filter { node ->
             node.path.filterIsInstance<SessionNode>().dropLast(1).all { it.session.id in expandedIds }
@@ -448,9 +470,10 @@ internal class SessionTreeController(
 
     private fun replaceChildren(parent: DefaultMutableTreeNode, rows: List<SessionListItem>) {
         parent.removeAllChildren()
-        rows.forEach { session ->
+        rows.forEachIndexed { index, session ->
             val node = nodes.getOrPut(session.id) { SessionNode(session) }
             node.session = session
+            node.listOrder = index.toLong()
             if ((parentChanges[session.id] ?: 0L) > invalidatedAtVersion) node.existence = Existence.PRESENT
             parent.add(node)
         }
@@ -516,7 +539,11 @@ internal class SessionTreeController(
             reconciledRows(path, updates).forEach { session ->
                 val node = nodes.getOrPut(session.id) { SessionNode(session) }
                 node.session = session
-                if (node.parent !== parent) parent.add(node)
+                if (node.parent !== parent) {
+                    node.listOrder = parent.children().asSequence().filterIsInstance<SessionNode>()
+                        .maxOfOrNull { it.listOrder }?.plus(1) ?: 0
+                    parent.add(node)
+                }
                 if (parent is SessionNode) parent.existence = Existence.PRESENT
                 parent = node
             }
@@ -530,6 +557,8 @@ internal class SessionTreeController(
         mutateSession(Mutation.CREATE, api::createSession) { session ->
             cancelPendingSelection()
             val node = SessionNode(session)
+            node.listOrder = root.children().asSequence().filterIsInstance<SessionNode>()
+                .minOfOrNull { it.listOrder }?.minus(1) ?: 0
             nodes[session.id] = node
             root.insert(node, 0)
             selectSessionRow(session.id)
