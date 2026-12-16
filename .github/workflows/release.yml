@@ -15,6 +15,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test Relay companion
+        run: node --test src/test/js/*.test.mjs
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
