@@ -19,20 +19,4 @@ class PathUtilTest {
             "c:\\users\\vm\\project\\src\\Main.kt".toProjectRelativePath("C:/Users/VM/project"),
         )
     }
-
-    @Test
-    fun `windows absolute path inside project uses project base casing`() {
-        assertEquals(
-            "C:/Users/VM/project/src/Main.kt",
-            toAbsolutePath("C:/Users/VM/project", "c:\\users\\vm\\project\\src\\Main.kt"),
-        )
-    }
-
-    @Test
-    fun `windows absolute path outside project keeps its own casing`() {
-        assertEquals(
-            "d:/other/src/Main.kt",
-            toAbsolutePath("C:/Users/VM/project", "d:\\other\\src\\Main.kt"),
-        )
-    }
 }

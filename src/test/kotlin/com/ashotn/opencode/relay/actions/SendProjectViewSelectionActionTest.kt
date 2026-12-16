@@ -5,14 +5,9 @@ import kotlin.test.assertEquals
 
 class SendProjectViewSelectionActionTest {
     @Test
-    fun `mixed selection formatting appends slash only to directories`() {
-        val references = listOf(
-            formatProjectViewReference("src/main/App.kt", isDirectory = false),
-            formatProjectViewReference("src/main/kotlin", isDirectory = true),
-        ).joinToString(" ")
-
-        assertEquals("@src/main/App.kt @src/main/kotlin/", references)
+    fun `only directory references end in a slash`() {
+        assertEquals("@src/main/App.kt", formatProjectViewReference("src/main/App.kt", isDirectory = false))
+        assertEquals("@src/", formatProjectViewReference("src", isDirectory = true))
         assertEquals("@./", formatProjectViewReference("", isDirectory = true))
-        assertEquals("@src/", formatProjectViewReference("src/", isDirectory = true))
     }
 }

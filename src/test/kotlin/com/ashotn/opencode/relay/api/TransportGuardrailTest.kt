@@ -23,17 +23,14 @@ class TransportGuardrailTest {
         val violations = mutableListOf<String>()
 
         Files.walk(sourceRoot).use { pathStream ->
-            pathStream
-                .filter { Files.isRegularFile(it) }
-                .filter { it.extension == "kt" }
+            pathStream.filter { Files.isRegularFile(it) && it.extension == "kt" }
                 .forEach { file ->
                     val relativePath = sourceRoot.relativize(file).invariantSeparatorsPathString
                     if (relativePath.startsWith("api/")) {
                         return@forEach
                     }
 
-                    val lines = Files.readAllLines(file)
-                    lines.forEachIndexed { index, line ->
+                    Files.readAllLines(file).forEachIndexed { index, line ->
                         forbiddenPatterns.forEach { pattern ->
                             if (line.contains(pattern)) {
                                 violations.add("$relativePath:${index + 1} contains '$pattern'")
@@ -45,11 +42,7 @@ class TransportGuardrailTest {
 
         assertTrue(
             violations.isEmpty(),
-            "Transport usage is only allowed under com.ashotn.opencode.relay.api. Violations:\n${
-                violations.joinToString(
-                    "\n"
-                )
-            }",
+            "Transport usage is only allowed under api. Violations:\n${violations.joinToString("\n")}",
         )
     }
 }

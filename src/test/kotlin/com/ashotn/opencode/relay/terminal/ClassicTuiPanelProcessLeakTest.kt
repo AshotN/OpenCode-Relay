@@ -3,53 +3,41 @@ package com.ashotn.opencode.relay.terminal
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import java.util.concurrent.TimeUnit
 
-/**
- * Verifies that [ClassicTuiPanel] kills the terminal process on [ClassicTuiPanel.stop]
- * and [ClassicTuiPanel.dispose].
- *
- * Uses [ClassicTuiPanel.processOverride] to inject a real `sleep 3600` OS process
- * without needing live terminal infrastructure. Assertions are purely OS-level PID checks.
- */
 class ClassicTuiPanelProcessLeakTest : BasePlatformTestCase() {
 
+    fun `test disposal stops the client but leaves the detached server alive`() {
+        val process = ProcessBuilder(
+            "python3", "-c",
+            "import subprocess,time; p=subprocess.Popen(['sleep','3600'], start_new_session=True); print(p.pid, flush=True); time.sleep(3600)",
+        ).start()
+        val serverPid = process.inputStream.bufferedReader().readLine().toLong()
+        val disposable = Disposer.newDisposable()
+        val panel = ClassicTuiPanel(project, disposable, processOverride = process)
+        try {
+            ApplicationManager.getApplication().invokeAndWait {
+                panel.startIfNeeded()
+                Disposer.dispose(disposable)
+            }
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
+            assertTrue("Shared daemon must outlive the TUI", ProcessHandle.of(serverPid).orElseThrow().isAlive)
+        } finally {
+            Disposer.dispose(disposable)
+            process.destroyForcibly()
+            ProcessHandle.of(serverPid).ifPresent { it.destroyForcibly() }
+        }
+    }
+
     fun `test stop kills the terminal process`() {
-        val process = spawnSleepProcess()
-        val pid = process.pid()
-        val panel = ClassicTuiPanel(project, testRootDisposable, processOverride = process)
-
-        ApplicationManager.getApplication().invokeAndWait { panel.startIfNeeded() }
-        assertTrue("pre: process must be alive (pid=$pid)", isAlive(pid))
-
-        panel.stop()
-
-        waitForDeath(pid)
-        assertFalse("process must be dead after stop() (pid=$pid)", isAlive(pid))
-    }
-
-    fun `test dispose kills the terminal process`() {
-        val process = spawnSleepProcess()
-        val pid = process.pid()
-        val panelDisposable = Disposer.newDisposable()
-        val panel = ClassicTuiPanel(project, panelDisposable, processOverride = process)
-
-        ApplicationManager.getApplication().invokeAndWait { panel.startIfNeeded() }
-        assertTrue("pre: process must be alive (pid=$pid)", isAlive(pid))
-
-        Disposer.dispose(panelDisposable) // triggers panel.dispose() → tearDown()
-
-        waitForDeath(pid)
-        assertFalse("process must be dead after dispose() (pid=$pid)", isAlive(pid))
-    }
-
-    private fun spawnSleepProcess(): Process =
-        ProcessBuilder("sleep", "3600").redirectErrorStream(true).start()
-
-    private fun isAlive(pid: Long): Boolean =
-        ProcessHandle.of(pid).orElse(null)?.isAlive ?: false
-
-    private fun waitForDeath(pid: Long, timeoutMs: Long = 5_000) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (isAlive(pid) && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        val process = ProcessBuilder("sleep", "3600").start()
+        try {
+            val panel = ClassicTuiPanel(project, testRootDisposable, processOverride = process)
+            ApplicationManager.getApplication().invokeAndWait { panel.startIfNeeded() }
+            panel.stop()
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS))
+        } finally {
+            process.destroyForcibly()
+        }
     }
 }

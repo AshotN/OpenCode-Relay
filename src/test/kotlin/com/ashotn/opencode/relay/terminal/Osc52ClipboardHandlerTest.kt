@@ -7,13 +7,14 @@ import kotlin.test.assertTrue
 
 class Osc52ClipboardHandlerTest {
     @Test
-    fun `decodes BEL ST and C1 ST terminated sequences`() {
+    fun `decodes multiple BEL ST and C1 ST terminated sequences in one read`() {
         val clipboardWrites = mutableListOf<String>()
         val handler = Osc52ClipboardHandler(clipboardWrites::add)
 
-        handler.process(sequence("BEL", "\u0007"))
-        handler.process(sequence("ST", "\u001b\\"))
-        handler.process(sequence("C1 ST", "\u009c"))
+        handler.process(
+            "before" + sequence("BEL", "\u0007") + "between" +
+                sequence("ST", "\u001b\\") + sequence("C1 ST", "\u009c") + "after"
+        )
 
         assertEquals(listOf("BEL", "ST", "C1 ST"), clipboardWrites)
     }
@@ -28,16 +29,6 @@ class Osc52ClipboardHandlerTest {
         }
 
         assertEquals(listOf("split clipboard"), clipboardWrites)
-    }
-
-    @Test
-    fun `handles multiple sequences in one connector read`() {
-        val clipboardWrites = mutableListOf<String>()
-        val handler = Osc52ClipboardHandler(clipboardWrites::add)
-
-        handler.process("before${sequence("first", "\u0007")}between${sequence("second", "\u009c")}after")
-
-        assertEquals(listOf("first", "second"), clipboardWrites)
     }
 
     @Test
