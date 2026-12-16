@@ -217,11 +217,11 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
         toolbar.updateActionsAsync()
     }
 
-    fun showUnavailable() {
+    fun showUnavailable(message: String? = null) {
         model.clear()
         unavailableChanges.clear()
         loading = false
-        files.emptyText.text = "Changes unavailable. Refresh to retry."
+        files.emptyText.text = message ?: "Changes unavailable. Refresh to retry."
         toolbar.updateActionsAsync()
     }
 
@@ -260,7 +260,7 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
         val source = selectedSource()
         if (compareWithCurrent && source == null) return
         val existing = openDiffFiles().firstOrNull {
-            it.context == context && it.nativePath == change.file && it.compareWithCurrent == compareWithCurrent
+            it.live && it.context == context && it.nativePath == change.file && it.compareWithCurrent == compareWithCurrent
         }
         if (existing != null) {
             DiffEditorTabFilesManager.getInstance(project).showDiffFile(existing, true, true)
@@ -310,6 +310,13 @@ internal class SessionFilesPanel(private val project: Project) : BorderLayoutPan
         openDiffFiles().filter { it.context.sessionId == sessionId }.forEach {
             it.live = false
             it.unavailable(project, "Session deleted.")
+        }
+    }
+
+    fun sessionMoved(sessionId: String, directory: String) {
+        openDiffFiles().filter { it.context.sessionId == sessionId && it.live }.forEach {
+            it.live = false
+            it.unavailable(project, "Session moved to $directory. Reopen this file from the session's current review.")
         }
     }
 

@@ -28,6 +28,8 @@ import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.JBColor
@@ -46,6 +48,7 @@ import java.awt.Color
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.swing.JPanel
+import javax.swing.JButton
 import javax.swing.JTree
 import javax.swing.SwingUtilities
 
@@ -57,6 +60,17 @@ internal class SessionsPanel(
 ) : JPanel(BorderLayout()), Disposable, UiDataProvider {
     private val controller = SessionTreeController(project, events, pins, readConnection, ::updateActions)
     private val toolbar: ActionToolbar
+    private val sessionFilter = ComboBox(arrayOf("Current project", "All projects"))
+    private val hiddenMessage = JBLabel()
+    private val showAll = JButton("Show all projects").apply {
+        addActionListener { sessionFilter.selectedIndex = 1 }
+    }
+    private val hiddenNotice = JPanel(BorderLayout(JBUI.scale(8), 0)).apply {
+        isVisible = false
+        border = JBUI.Borders.empty(4, 8)
+        add(hiddenMessage, BorderLayout.CENTER)
+        add(showAll, BorderLayout.EAST)
+    }
 
     var onSelectionChanged: (SessionListItem?) -> Unit
         get() = controller.onSelectionChanged
@@ -85,6 +99,17 @@ internal class SessionsPanel(
 
     init {
         val sessions = controller.sessions
+        sessionFilter.accessibleContext.accessibleName = "Session filter"
+        sessionFilter.addActionListener { controller.setAllProjects(sessionFilter.selectedIndex == 1) }
+        controller.onHiddenSessionChanged = { session ->
+            hiddenNotice.isVisible = session != null && !controller.allProjects
+            hiddenMessage.text = session?.let {
+                "<html>This session is in ${StringUtil.escapeXmlEntities(it.directory)}.<br>" +
+                        "It is hidden by “Current project.”</html>"
+            }
+            hiddenNotice.revalidate()
+            hiddenNotice.repaint()
+        }
         sessions.cellRenderer = object : ColoredTreeCellRenderer() {
             override fun customizeCellRenderer(
                 tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean,
@@ -120,7 +145,9 @@ internal class SessionsPanel(
                     else -> SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES
                 }
                 append(text, attributes)
-                toolTipText = listOfNotNull(session?.id, pinDescription, agentDescription).joinToString(" — ") + status
+                toolTipText = listOfNotNull(
+                    session?.id, session?.directory?.takeIf { controller.allProjects }, pinDescription, agentDescription,
+                ).joinToString(" — ") + status
                 val activityIcon = if (session?.isRunning == true) AnimatedIcon.Default.INSTANCE else EmptyIcon.ICON_16
                 // Reserve the activity slot so live status changes do not change cached tree row widths.
                 icon = if (agentIcon != null) RowIcon(agentIcon, activityIcon) else activityIcon
@@ -170,7 +197,7 @@ internal class SessionsPanel(
             ActionPlaces.POPUP
         )
         border = JBUI.Borders.emptyRight(4)
-        add(JPanel(BorderLayout()).apply {
+        val header = JPanel(BorderLayout()).apply {
             isOpaque = false
             add(JBLabel("Sessions").apply {
                 font = UIUtil.getLabelFont(UIUtil.FontSize.SMALL)
@@ -178,6 +205,13 @@ internal class SessionsPanel(
                 border = JBUI.Borders.empty(4, 8, 2, 4)
             }, BorderLayout.WEST)
             add(toolbar.component, BorderLayout.EAST)
+        }
+        add(JPanel(BorderLayout()).apply {
+            add(JPanel(BorderLayout()).apply {
+                add(header, BorderLayout.NORTH)
+                add(sessionFilter, BorderLayout.CENTER)
+            }, BorderLayout.NORTH)
+            add(hiddenNotice, BorderLayout.CENTER)
         }, BorderLayout.NORTH)
         add(JBScrollPane(sessions), BorderLayout.CENTER)
         minimumSize = JBUI.size(200, 60)
@@ -189,6 +223,9 @@ internal class SessionsPanel(
 
     private fun updateActions() {
         toolbar.updateActionsAsync()
+        val canChangeFilter = !isCreating && !isRenaming && !isDeleting
+        sessionFilter.isEnabled = canChangeFilter
+        showAll.isEnabled = canChangeFilter
     }
 
     fun setAreaVisible(visible: Boolean) = controller.setAreaVisible(visible)

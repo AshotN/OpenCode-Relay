@@ -60,7 +60,7 @@ internal object Endpoints {
 
     fun sessionMessages(
         sessionId: String,
-        type: String,
+        type: String?,
         limit: Int,
         cursor: String? = null,
         order: String = "desc",
@@ -78,12 +78,12 @@ internal object Endpoints {
     }
 
     // shortcut: latest 50 roots only; add pagination when older roots are needed.
-    fun sessions(directory: String): ApiEndpoint = ApiEndpoint(
+    fun sessions(directory: String?): ApiEndpoint = ApiEndpoint(
         HttpMethod.GET,
         withQuery("/api/session", "directory" to directory, "parentID" to "null", "limit" to "50", "order" to "desc"),
     )
 
-    fun childSessions(directory: String, parentId: String, limit: Int, cursor: String? = null): ApiEndpoint = ApiEndpoint(
+    fun childSessions(directory: String?, parentId: String, limit: Int, cursor: String? = null): ApiEndpoint = ApiEndpoint(
         HttpMethod.GET,
         withQuery(
             "/api/session",
@@ -95,9 +95,9 @@ internal object Endpoints {
     )
 
     // shortcut: manual query encoding for SDK 253; replace with bundled Ktor's URL builder when minimum IDE reaches 262.
-    private fun withQuery(path: String, vararg parameters: Pair<String, String>): String =
-        parameters.joinToString(separator = "&", prefix = "$path?") { (name, value) ->
-            "${encode(name)}=${encode(value)}"
+    private fun withQuery(path: String, vararg parameters: Pair<String, String?>): String =
+        parameters.filter { it.second != null }.joinToString(separator = "&", prefix = "$path?") { (name, value) ->
+            "${encode(name)}=${encode(requireNotNull(value))}"
         }
 
     private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")

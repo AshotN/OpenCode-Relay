@@ -6,6 +6,7 @@ import com.ashotn.opencode.relay.api.service.ManagedServiceClient
 import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
 import com.ashotn.opencode.relay.api.session.SessionListItem
+import com.ashotn.opencode.relay.api.session.isCrossLocationDiff
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.api.transport.flatMap
@@ -143,16 +144,21 @@ internal class SessionReviewController(
                         }
 
                         is ApiResult.Failure -> {
+                            val crossesLocation = result.error.isCrossLocationDiff()
                             val message = when (val error = result.error) {
-                                is ApiError.HttpError -> "Changes refresh failed (HTTP ${error.statusCode})."
+                                is ApiError.HttpError -> if (crossesLocation) {
+                                    "This change range spans a directory move. OpenCode can't compare it."
+                                } else "Changes refresh failed (HTTP ${error.statusCode})."
                                 is ApiError.NetworkError -> "Native service unavailable. Use Refresh to retry."
                                 is ApiError.ParseError -> "Changes refresh failed: invalid native response."
                             }
                             filesPanel.openDiffFiles().filter { it.live && it.context == context }
                                 .forEach { it.unavailable(project, message) }
                             if (context == selectedContext()) {
-                                filesPanel.showUnavailable()
-                                project.showNotification("Failed to refresh files", message, NotificationType.ERROR)
+                                filesPanel.showUnavailable(if (crossesLocation) message else null)
+                                if (!crossesLocation) {
+                                    project.showNotification("Failed to refresh files", message, NotificationType.ERROR)
+                                }
                             }
                         }
                     }
@@ -199,14 +205,18 @@ internal class SessionReviewController(
                     }
                     if (affected.isEmpty()) return@withContext
 
-                    if (event.type == "session.moved" && event.directory != null) {
-                        affected = affected.mapValues { (_, selected) -> selected.copy(directory = event.directory) }
-                        filesPanel.openDiffFiles().forEach { file -> affected[file.context]?.let { file.session = it } }
+                    if (event.type == "session.moved") {
+                        val directory = event.movedDirectory ?: return@withContext
+                        affected.keys.forEach { requestJobs.remove(it)?.cancel() }
+                        filesPanel.sessionMoved(sessionId, directory)
+                        affected = affected.mapValues { (_, selected) -> selected.copy(directory = directory) }
                         affected[selectedContext()]?.let {
                             session = it
                             filesPanel.selectSession(it)
                             inlineDiff.selectSession(it)
                         }
+                        updateReviewContexts()
+                        affected = reviewContexts().filterKeys { it in affected }
                     }
 
                     if (event.type == "session.deleted") {

@@ -4,6 +4,7 @@ import com.ashotn.opencode.relay.api.service.OpenCodeConnection
 import com.ashotn.opencode.relay.api.session.SessionApiClient
 import com.ashotn.opencode.relay.api.session.SessionListItem
 import com.ashotn.opencode.relay.api.session.SessionTurnAnchor
+import com.ashotn.opencode.relay.api.session.isCrossLocationDiff
 import com.ashotn.opencode.relay.api.transport.ApiError
 import com.ashotn.opencode.relay.api.transport.ApiResult
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
@@ -116,6 +117,9 @@ internal class SessionInlineDiff(
                     is ApiResult.Failure -> return@runInterruptible result
                     is ApiResult.Success -> result.value
                 } ?: return@runInterruptible ApiResult.Failure(ApiError.NetworkError("Native service unavailable"))
+                if (!FileUtil.pathsEqual(selected.directory, connection.directory)) {
+                    return@runInterruptible ApiResult.Success(null to emptyMap<String, InlineFileDiff>())
+                }
 
                 val turn = when (val result = SessionApiClient().fetchLatestEditingTurn(connection, selected.id, cached)) {
                     is ApiResult.Failure -> return@runInterruptible result
@@ -150,7 +154,9 @@ internal class SessionInlineDiff(
 
                 is ApiResult.Failure -> {
                     clear()
-                    logger<SessionInlineDiff>().warn("Latest-turn inline diffs are unavailable")
+                    if (!result.error.isCrossLocationDiff()) {
+                        logger<SessionInlineDiff>().warn("Latest-turn inline diffs are unavailable")
+                    }
                 }
             }
         }

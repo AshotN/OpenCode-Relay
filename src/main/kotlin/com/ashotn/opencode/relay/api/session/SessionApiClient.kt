@@ -15,28 +15,28 @@ import java.time.Duration
 class SessionApiClient(
     private val transport: OpenCodeHttpTransport = OpenCodeHttpTransport(),
 ) {
-    fun listSessions(connection: OpenCodeConnection): ApiResult<List<SessionListItem>> {
-        val endpoint = Endpoints.sessions(connection.directory)
+    fun listSessions(connection: OpenCodeConnection, allProjects: Boolean = false): ApiResult<List<SessionListItem>> {
+        val endpoint = Endpoints.sessions(connection.directory.takeUnless { allProjects })
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
         return parseResponse(response, endpoint, "Invalid session list") { page ->
             page.sessionItems(parentId = null)
         }
     }
 
-    fun hasChildSessions(connection: OpenCodeConnection, parentId: String): ApiResult<Boolean> {
-        val endpoint = Endpoints.childSessions(connection.directory, parentId, limit = 1)
+    fun hasChildSessions(connection: OpenCodeConnection, parentId: String, allProjects: Boolean = false): ApiResult<Boolean> {
+        val endpoint = Endpoints.childSessions(connection.directory.takeUnless { allProjects }, parentId, limit = 1)
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
         return parseResponse(response, endpoint, "Invalid child session or mismatched scope") { page ->
             page.sessionItems(parentId).isNotEmpty()
         }
     }
 
-    fun listChildSessions(connection: OpenCodeConnection, parentId: String): ApiResult<List<SessionListItem>> {
+    fun listChildSessions(connection: OpenCodeConnection, parentId: String, allProjects: Boolean = false): ApiResult<List<SessionListItem>> {
         val sessions = linkedMapOf<String, SessionListItem>()
         val cursors = mutableSetOf<String>()
         var cursor: String? = null
         do {
-            val endpoint = Endpoints.childSessions(connection.directory, parentId, limit = 50, cursor = cursor)
+            val endpoint = Endpoints.childSessions(connection.directory.takeUnless { allProjects }, parentId, limit = 50, cursor = cursor)
             val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
             val page = when (val result = parseResponse(response, endpoint, "Invalid child session page or cursor") { envelope ->
                 val items = envelope.sessionItems(parentId)
@@ -151,14 +151,15 @@ class SessionApiClient(
         sessionId: String,
         cached: SessionTurnAnchor?,
     ): ApiResult<SessionEditingTurn> {
-        var page = when (val result = fetchUserMessages(connection, sessionId, null, 1)) {
+        var page = when (val result = fetchUserMessages(connection, sessionId, null)) {
             is ApiResult.Failure -> return result
             is ApiResult.Success -> result.value
         }
-        val latest = page.ids.firstOrNull() ?: return ApiResult.Success(SessionEditingTurn(null, emptyList()))
+        var latest: String? = null
         var previous = cached
         while (true) {
             for (id in page.ids) {
+                if (latest == null) latest = id
                 val changes = when (val result = fetchChanges(connection, Endpoints.sessionDiff(sessionId, id, id))) {
                     is ApiResult.Failure -> return result
                     is ApiResult.Success -> result.value
@@ -175,6 +176,8 @@ class SessionApiClient(
                     return ApiResult.Success(SessionEditingTurn(SessionTurnAnchor(latest, null), emptyList()))
                 }
                 if (editing == id) continue // The previously editing turn now has an empty net diff.
+                // Only skip cached empty turns when the editing anchor is before the same location boundary.
+                if (editing !in page.ids) continue
                 when (val result = fetchChanges(connection, Endpoints.sessionDiff(sessionId, editing, editing))) {
                     is ApiResult.Success -> if (result.value.isNotEmpty()) {
                         return ApiResult.Success(SessionEditingTurn(SessionTurnAnchor(latest, editing), result.value))
@@ -186,34 +189,43 @@ class SessionApiClient(
                     }
                 }
             }
+            if (page.locationBoundary || page.empty) break
             val cursor = page.next ?: break
-            page = when (val result = fetchUserMessages(connection, sessionId, cursor, 50)) {
+            page = when (val result = fetchUserMessages(connection, sessionId, cursor)) {
                 is ApiResult.Failure -> return result
                 is ApiResult.Success -> result.value
             }
-            if (page.ids.isEmpty()) break
+            if (page.empty) break
         }
-        return ApiResult.Success(SessionEditingTurn(SessionTurnAnchor(latest, null), emptyList()))
+        return ApiResult.Success(SessionEditingTurn(latest?.let { SessionTurnAnchor(it, null) }, emptyList()))
     }
 
-    private data class UserMessagePage(val ids: List<String>, val next: String?)
+    private data class UserMessagePage(
+        val ids: List<String>,
+        val next: String?,
+        val locationBoundary: Boolean,
+        val empty: Boolean,
+    )
 
     private fun fetchUserMessages(
         connection: OpenCodeConnection,
         sessionId: String,
         cursor: String?,
-        limit: Int,
     ): ApiResult<UserMessagePage> {
-        val endpoint = Endpoints.sessionMessages(sessionId, "user", limit, cursor)
+        // User-only pages hide moves; transcript order is the only reliable location boundary.
+        val endpoint = Endpoints.sessionMessages(sessionId, null, 50, cursor)
         val response = transport.get(connection.url.resolve(endpoint.path), connection.authorizationHeader)
         return parseResponse(response, endpoint, "Invalid user message page") { envelope ->
             val data = envelope.getAsJsonArray("data") ?: error("Missing message data")
-            val ids = data.map { element ->
+            val messages = data.map { element ->
                 val message = element.asJsonObject
-                require(message.requiredString("type") == "user")
+                message.requiredString("type") to message
+            }
+            val current = messages.takeWhile { it.first != "location-switched" }
+            val users = current.filter { it.first == "user" }.map { (_, message) ->
                 message.requiredString("id").also { require(it.isNotBlank()) }
             }
-            UserMessagePage(ids, envelope.nextMessageCursor(cursor))
+            UserMessagePage(users, envelope.nextMessageCursor(cursor), current.size != messages.size, data.isEmpty)
         }
     }
 
