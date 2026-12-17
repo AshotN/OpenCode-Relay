@@ -1,36 +1,30 @@
 package com.ashotn.opencode.relay.actions
 
-import com.ashotn.opencode.relay.OpenCodePlugin
-import com.ashotn.opencode.relay.ServerState
-import com.ashotn.opencode.relay.tui.OpenCodeTuiClient
 import com.ashotn.opencode.relay.util.applyStrings
-import com.ashotn.opencode.relay.util.showNotification
+import com.ashotn.opencode.relay.util.isOpenCodeTerminalRunning
 import com.ashotn.opencode.relay.util.toProjectRelativePath
 import com.intellij.icons.AllIcons
-import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.vfs.VirtualFile
 
 /**
- * Action that appends an @path file reference to the TUI's prompt input buffer via
- * POST /tui/append-prompt.
+ * Action that appends an @path file reference to the TUI's prompt input buffer.
  *
  * Editor action that sends a reference to the file currently open in the editor.
  *
  * Sends references only — no file content is embedded in the prompt.
+ * Uses terminal paste until OpenCode exposes a client-targeted draft insertion API.
  */
 class SendFileAction : AnAction(), DumbAware {
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
-        val project = e.project
-        val ready = project != null && OpenCodePlugin.getInstance(project).serverState == ServerState.READY
+        val ready = e.isOpenCodeTerminalRunning(this)
         val hasFile = resolveFiles(e).isNotEmpty()
         e.presentation.isVisible = hasFile
         e.presentation.icon = AllIcons.FileTypes.Any_type
@@ -48,23 +42,8 @@ class SendFileAction : AnAction(), DumbAware {
             "@$relativePath"
         } + " "
 
-        OpenCodeTuiClient.getInstance(project).appendToTuiPrompt(ref) { success, error ->
-            ApplicationManager.getApplication().invokeLater {
-                if (success) {
-                    val label = if (files.size == 1) "File reference" else "${files.size} file references"
-                    project.showSendReferenceSuccessNotification(
-                        "File sent to OpenCode",
-                        "$label appended to the active session's prompt.",
-                    )
-                } else {
-                    project.showNotification(
-                        "Failed to send file",
-                        error ?: "Could not reach the OpenCode server.",
-                        NotificationType.ERROR,
-                    )
-                }
-            }
-        }
+        val label = if (files.size == 1) "File reference" else "${files.size} file references"
+        project.sendReferenceToTerminal(ref, "File sent to OpenCode", label, "Failed to send file")
     }
 
     private fun resolveFiles(e: AnActionEvent): List<VirtualFile> {

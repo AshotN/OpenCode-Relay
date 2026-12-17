@@ -10,6 +10,7 @@
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.vcs</depends>
     <depends>org.jetbrains.plugins.terminal</depends>
     <depends optional="true" config-file="withJetBrainsMcp.xml">com.intellij.mcpServer</depends>
 
@@ -27,19 +28,15 @@
                 key="configurable.opencode.displayName"
         />
         <notificationGroup id="OpenCode Relay" displayType="BALLOON" key="notification.group.opencode"/>
-        <backgroundPostStartupActivity implementation="com.ashotn.opencode.relay.OpenCodeStartupActivity"/>
+        <colorSettingsPage implementation="com.ashotn.opencode.relay.settings.OpenCodeColorSettingsPage"/>
+        <additionalTextAttributes scheme="Default" file="colors/OpenCodeRelayDefault.xml"/>
+        <additionalTextAttributes scheme="Darcula" file="colors/OpenCodeRelayDarcula.xml"/>
+        <postStartupActivity implementation="com.ashotn.opencode.relay.OpenCodeStartupActivity"/>
         <consoleFilterProvider
                 implementation="com.ashotn.opencode.relay.terminal.OpenCodeFileMentionFilterProvider"/>
     </extensions>
 
-    <extensions defaultExtensionNs="org.jetbrains.plugins.terminal">
-        <allowedActionsProvider
-                implementation="com.ashotn.opencode.relay.terminal.NewSessionTerminalAllowedActionsProvider"/>
-    </extensions>
-
     <actions>
-        <!-- Actions registered programmatically via toolWindow.setTitleActions() -->
-
         <action
                 id="com.ashotn.opencode.relay.actions.NewSessionAction"
                 class="com.ashotn.opencode.relay.actions.NewSessionAction">
@@ -47,10 +44,23 @@
         </action>
 
         <action
+                id="com.ashotn.opencode.relay.actions.DeleteSessionAction"
+                class="com.ashotn.opencode.relay.actions.DeleteSessionAction"
+                use-shortcut-of="$Delete"/>
+
+        <action
+                id="com.ashotn.opencode.relay.actions.AutoRenameSessionAction"
+                class="com.ashotn.opencode.relay.actions.AutoRenameSessionAction"/>
+
+        <action
+                id="com.ashotn.opencode.relay.actions.RenameSessionAction"
+                class="com.ashotn.opencode.relay.actions.RenameSessionAction"
+                use-shortcut-of="RenameElement"/>
+
+        <action
                 id="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction"
                 class="com.ashotn.opencode.relay.actions.ClearSelectedSessionAction">
-            <!-- Global shortcut when panel is not focused -->
-            <keyboard-shortcut keymap="$default" first-keystroke="alt shift ESCAPE"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="ESCAPE"/>
         </action>
 
         <action

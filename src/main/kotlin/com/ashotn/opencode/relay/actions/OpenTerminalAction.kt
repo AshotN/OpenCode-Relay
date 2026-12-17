@@ -2,71 +2,62 @@ package com.ashotn.opencode.relay.actions
 
 import com.ashotn.opencode.relay.OpenCodePlugin
 import com.ashotn.opencode.relay.OpenCodeProcessEnvironment
-import com.ashotn.opencode.relay.ServerState
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
-import com.ashotn.opencode.relay.settings.OpenCodeServerAuth
 import com.ashotn.opencode.relay.settings.processEnvironmentVariables
 import com.ashotn.opencode.relay.util.applyStrings
 import com.ashotn.opencode.relay.util.showNotification
-import com.ashotn.opencode.relay.util.serverUrl
 import com.intellij.icons.AllIcons
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.SystemInfo
 import java.io.File
 
-class OpenTerminalAction(private val project: Project) : AnAction(), DumbAware {
+class OpenTerminalAction(
+    private val project: Project,
+    private val startProcess: (ProcessBuilder) -> Unit = { it.start() },
+) : AnAction(ActionStrings.OPEN_TERMINAL.text, ActionStrings.OPEN_TERMINAL.description, AllIcons.Debugger.Console),
+    DumbAware, TooltipDescriptionProvider {
 
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
-        val plugin = OpenCodePlugin.getInstance(project)
-        val ready = plugin.serverState == ServerState.READY
-        val hasExecutable = !plugin.openCodeInfo?.path.isNullOrBlank()
-        e.presentation.icon = AllIcons.Debugger.Console
-        e.applyStrings(ActionStrings.OPEN_TERMINAL, ready && hasExecutable)
+        val hasExecutable = OpenCodePlugin.getInstance(project).openCodeInfo != null
+        e.applyStrings(ActionStrings.OPEN_TERMINAL, !project.isDisposed && hasExecutable)
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-        val settings = OpenCodeSettings.getInstance(project)
-        val plugin = OpenCodePlugin.getInstance(project)
-        if (plugin.serverState != ServerState.READY) return
-        val executablePath = plugin.openCodeInfo?.path ?: return
-
-        val url = serverUrl(settings.serverPort)
-        launchExternalTerminal(executablePath, url)
+        val executablePath = OpenCodePlugin.getInstance(project).openCodeInfo?.path ?: return
+        val directory = project.basePath ?: return
+        val environment = OpenCodeSettings.getInstance(project).processEnvironmentVariables()
+        ApplicationManager.getApplication().executeOnPooledThread {
+            if (!project.isDisposed) launchExternalTerminal(executablePath, directory, environment)
+        }
     }
 
-    /**
-     * Launches an external OS terminal window running `<resolved-opencode> attach <url>`.
-     */
-    private fun launchExternalTerminal(executablePath: String, url: String) {
-        val environmentVariables = OpenCodeSettings.getInstance(project)
-            .processEnvironmentVariables(OpenCodeServerAuth.getInstance(project).connectionEnvironmentVariables())
-        val attachArgs = listOf(executablePath, "attach", url)
+    private fun launchExternalTerminal(executablePath: String, directory: String, environment: Map<String, String>) {
+        // Windows inherits the launch ENV; existing Unix terminal processes need it in the command too.
+        val command = OpenCodeProcessEnvironment.tuiCommand(
+            executablePath, directory, if (SystemInfo.isWindows) emptyMap() else environment,
+        )
         val processCommand: List<String> = when {
-            SystemInfo.isWindows -> listOf(
-                "cmd",
-                "/c",
-                buildWindowsAttachCommand(executablePath, url),
-            )
+            SystemInfo.isWindows -> listOf("cmd", "/c", "start", "\"\"") + command
 
             SystemInfo.isMac -> {
-                val command = buildPosixAttachCommand(
-                    OpenCodeProcessEnvironment.terminalCommand(attachArgs, environmentVariables)
-                )
+                val script = command.joinToString(" ", transform = ::shellQuote)
                 listOf(
                     "osascript",
                     "-e",
-                    "tell application \"Terminal\" to do script \"${escapeAppleScriptString(command)}\"",
+                    "tell application \"Terminal\" to do script \"${escapeAppleScriptString(script)}\"",
                 )
             }
 
-            else -> findLinuxTerminalCommand(attachArgs)
+            else -> findLinuxTerminalCommand(command, environment)
         }
 
         if (processCommand.isEmpty()) {
@@ -79,26 +70,17 @@ class OpenTerminalAction(private val project: Project) : AnAction(), DumbAware {
         }
 
         try {
-            ProcessBuilder(processCommand)
-                .inheritIO()
-                .apply {
-                    OpenCodeProcessEnvironment.configure(this, executablePath, environmentVariables)
-                }
-                .start()
-        } catch (ex: Exception) {
+            val builder = ProcessBuilder(processCommand).directory(File(directory)).inheritIO()
+            OpenCodeProcessEnvironment.configure(builder, environment)
+            startProcess(builder)
+        } catch (_: Exception) {
             project.showNotification(
                 "Failed to open terminal",
-                "Could not launch terminal: ${ex.message}",
+                "Could not launch the OpenCode client in an external terminal.",
                 NotificationType.ERROR,
             )
         }
     }
-
-    private fun buildWindowsAttachCommand(executablePath: String, url: String): String =
-        "start \"\" \"$executablePath\" attach \"$url\""
-
-    private fun buildPosixAttachCommand(command: List<String>): String =
-        command.joinToString(" ", transform = ::shellQuote)
 
     private fun shellQuote(value: String): String =
         "'${value.replace("'", "'\"'\"'")}'"
@@ -106,34 +88,25 @@ class OpenTerminalAction(private val project: Project) : AnAction(), DumbAware {
     private fun escapeAppleScriptString(value: String): String =
         value.replace("\\", "\\\\").replace("\"", "\\\"")
 
-    /**
-     * Tries common Linux terminal emulators in order of preference.
-     * Returns the full command list for the first one found on PATH,
-     * or an empty list if none are available.
-     */
-    private fun findLinuxTerminalCommand(attachArgs: List<String>): List<String> {
+    private fun findLinuxTerminalCommand(command: List<String>, environment: Map<String, String>): List<String> {
+        val path = OpenCodeProcessEnvironment.pathEnvironmentValue(environment) ?: return emptyList()
         val candidates = listOf(
-            // Preferred: distro-agnostic default symlink
-            listOf("x-terminal-emulator", "-e") + attachArgs,
-            // Common desktop environments
-            listOf("gnome-terminal", "--") + attachArgs,
-            listOf("konsole", "-e") + attachArgs,
-            listOf("xfce4-terminal", "-x") + attachArgs,
-            // Universal fallback
-            listOf("xterm", "-e") + attachArgs,
+            // Prefer the system-default terminal alternative where available.
+            "x-terminal-emulator" to "-e",
+            // Otherwise try common desktop terminals.
+            "gnome-terminal" to "--",
+            "ghostty" to "-e",
+            "konsole" to "-e",
+            "xfce4-terminal" to "-x",
+            // Fall back to xterm when no desktop terminal is available.
+            "xterm" to "-e",
         )
 
-        for (candidate in candidates) {
-            val executable = candidate.first()
-            if (isOnPath(executable)) return candidate
+        for ((name, separator) in candidates) {
+            val executable = path.split(File.pathSeparator).map { File(it, name) }
+                .firstOrNull { it.isFile && it.canExecute() } ?: continue
+            return listOf(executable.absolutePath, separator) + command
         }
         return emptyList()
-    }
-
-    private fun isOnPath(executable: String): Boolean {
-        val pathEnv = OpenCodeProcessEnvironment.pathEnvironmentValue() ?: return false
-        return pathEnv.split(File.pathSeparator).any { dir ->
-            File(dir, executable).let { it.isFile && it.canExecute() }
-        }
     }
 }

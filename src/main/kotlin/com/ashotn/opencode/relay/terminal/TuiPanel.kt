@@ -5,7 +5,7 @@ import javax.swing.JPanel
 
 /**
  * Common contract for the embeddable terminal panel that runs
- * `opencode attach <server-url>` inside the tool window.
+ * the regular OpenCode client inside the tool window.
  *
  * Two implementations exist:
  * - [ClassicTuiPanel] backed by the classic JediTerm widget
@@ -25,11 +25,14 @@ interface TuiPanel : Disposable {
      * Creates and starts the terminal session if one is not already running.
      * Must be called on the EDT. Safe to call multiple times.
      */
-    fun startIfNeeded()
+    fun startIfNeeded(environmentOverrides: Map<String, String> = emptyMap())
 
     /** Stops the running session (if any). */
     fun stop()
 
     /** Requests focus for the terminal input widget. */
     fun focusTerminal()
+
+    /** Sends a bracketed paste without requesting focus or submitting. Must be called on the EDT. */
+    fun pasteText(text: String): Boolean
 }

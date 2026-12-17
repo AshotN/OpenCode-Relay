@@ -5,9 +5,7 @@ package com.ashotn.opencode.relay.terminal
 import com.ashotn.opencode.relay.OpenCodePlugin
 import com.ashotn.opencode.relay.OpenCodeProcessEnvironment
 import com.ashotn.opencode.relay.settings.OpenCodeSettings
-import com.ashotn.opencode.relay.settings.OpenCodeServerAuth
 import com.ashotn.opencode.relay.settings.processEnvironmentVariables
-import com.ashotn.opencode.relay.util.serverUrl
 import com.intellij.ide.dnd.DnDSupport
 import com.intellij.ide.dnd.FileCopyPasteUtil
 import com.intellij.openapi.Disposable
@@ -22,9 +20,9 @@ import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTab
 import com.intellij.terminal.frontend.toolwindow.TerminalToolWindowTabsManager
 import com.intellij.terminal.frontend.view.TerminalView
 import com.intellij.terminal.frontend.view.TerminalViewSessionState
+import com.intellij.util.asDisposable
 import com.jediterm.core.util.TermSize
 import kotlinx.coroutines.launch
-import org.jetbrains.plugins.terminal.ShellStartupOptions
 import java.awt.BorderLayout
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CancellationException
@@ -33,7 +31,7 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 
 /**
- * Hosts an embedded Reworked Terminal running `opencode attach <server-url>`.
+ * Hosts the regular OpenCode client; OpenCode owns its shared background server.
  *
  * Uses the experimental [TerminalToolWindowTabsManager] API to create a detached terminal
  * session that is never shown or persisted in the native Terminal tool window. Correct
@@ -56,6 +54,7 @@ class ReworkedTuiPanel(
     private var fileDropDisposable: Disposable? = null
     private var hyperlinkMouseGuard: Disposable? = null
     private var osc52Session: ReworkedOsc52Session? = null
+    private var terminated = false
 
     init {
         Disposer.register(parentDisposable, this)
@@ -69,7 +68,7 @@ class ReworkedTuiPanel(
      *
      * Must be called on the EDT.
      */
-    override fun startIfNeeded() {
+    override fun startIfNeeded(environmentOverrides: Map<String, String>) {
         if (terminalView != null) return
 
         try {
@@ -81,15 +80,8 @@ class ReworkedTuiPanel(
 
             val workingDir = project.basePath ?: System.getProperty("user.home")
             val environmentVariables = OpenCodeSettings.getInstance(project)
-                .processEnvironmentVariables(OpenCodeServerAuth.getInstance(project).connectionEnvironmentVariables())
-            val command = OpenCodeProcessEnvironment.terminalCommand(
-                listOf(
-                    executablePath,
-                    "attach",
-                    serverUrl(OpenCodeSettings.getInstance(project).serverPort),
-                ),
-                environmentVariables,
-            )
+                .processEnvironmentVariables(environmentOverrides)
+            val command = OpenCodeProcessEnvironment.tuiCommand(executablePath, workingDir, environmentVariables)
             val manager = TerminalToolWindowTabsManager.getInstance(project)
 
             val tabBuilder = manager.createTabBuilder()
@@ -97,9 +89,8 @@ class ReworkedTuiPanel(
                 .requestFocus(false)
                 .tabName("OpenCode Relay")
                 .shellCommand(command)
-            val startupOptions = ShellStartupOptions.Builder()
-                .workingDirectory(workingDir)
-                .shellCommand(command)
+            val startupOptions = OpenCodeProcessEnvironment.tuiStartupOptions(executablePath, workingDir, environmentVariables)
+                .builder()
                 .initialTermSize(TermSize(80, 20))
                 .build()
             val pendingOsc52Session = AtomicReference<ReworkedOsc52Session?>()
@@ -124,8 +115,7 @@ class ReworkedTuiPanel(
                             osc52Session === session &&
                             terminalView?.sessionState?.value != TerminalViewSessionState.Running
                         ) {
-                            tearDown()
-                            onTerminated?.invoke()
+                            handleTermination()
                         }
                     }
                 }
@@ -150,6 +140,9 @@ class ReworkedTuiPanel(
             terminalComponent = detachedTerminal.component
             terminalContentOwner = detachedTerminal.contentOwner
             hyperlinkMouseGuard = installTerminalHyperlinkMouseGuard(detachedTerminal.component)
+            installTerminalFindKeyForwarder(view.coroutineScope.asDisposable(), { view.preferredFocusableComponent }) { text ->
+                view.createSendTextBuilder().send(text)
+            }
             installFileDropTarget(view)
 
             // Watch sessionState flow: when Terminated the shell has exited.
@@ -159,8 +152,7 @@ class ReworkedTuiPanel(
                     if (state is TerminalViewSessionState.Terminated) {
                         ApplicationManager.getApplication().invokeLater {
                             if (terminalView === view) {
-                                tearDown()
-                                onTerminated?.invoke()
+                                handleTermination()
                             }
                         }
                     }
@@ -196,7 +188,19 @@ class ReworkedTuiPanel(
     }
 
     /** True while a terminal session is live. */
-    override val isStarted: Boolean get() = terminalView != null
+    override val isStarted: Boolean get() = terminalView != null && !terminated
+
+    override fun pasteText(text: String): Boolean {
+        val view = terminalView ?: return false
+        view.createSendTextBuilder().useBracketedPasteMode().send(text)
+        return true
+    }
+
+    private fun handleTermination() {
+        if (terminated) return
+        terminated = true
+        onTerminated?.invoke()
+    }
 
     /** Tears down the running session. The next [startIfNeeded] will create a fresh one. */
     override fun stop() = tearDown()
@@ -247,6 +251,7 @@ class ReworkedTuiPanel(
     private fun tearDown() {
         val view = terminalView
         terminalView = null
+        terminated = false
         val component = terminalComponent
         terminalComponent = null
         val contentOwner = terminalContentOwner

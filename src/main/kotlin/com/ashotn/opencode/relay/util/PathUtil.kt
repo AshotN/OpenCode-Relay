@@ -1,7 +1,5 @@
 package com.ashotn.opencode.relay.util
 
-import com.intellij.util.containers.CollectionFactory
-
 /**
  * Strips [projectBase] from the start of this absolute path and returns a
  * project-relative path (no leading slash).
@@ -19,57 +17,9 @@ fun String.toProjectRelativePath(projectBase: String): String =
         }
     }
 
-fun toAbsolutePath(projectBase: String, path: String): String {
-    val normalized = normalizeProjectPath(path)
-    if (isAbsolutePath(normalized)) {
-        return normalizeProjectAbsolutePath(projectBase, normalized)
-    }
-
-    return "${normalizeProjectPath(projectBase).trimEnd('/')}/$normalized"
-}
-
-internal fun createPathIdentitySet(projectBase: String): MutableSet<String> =
-    if (isWindowsAbsolutePath(normalizeProjectPath(projectBase))) {
-        CollectionFactory.createFilePathSet(0, false)
-    } else {
-        CollectionFactory.createFilePathSet()
-    }
-
-internal fun createPathIdentitySet(projectBase: String, paths: Collection<String>): MutableSet<String> =
-    if (isWindowsAbsolutePath(normalizeProjectPath(projectBase))) {
-        CollectionFactory.createFilePathSet(paths, false)
-    } else {
-        CollectionFactory.createFilePathSet(paths)
-    }
-
-internal fun <V> createPathIdentityMap(projectBase: String): MutableMap<String, V> =
-    if (isWindowsAbsolutePath(normalizeProjectPath(projectBase))) {
-        CollectionFactory.createFilePathMap(0, false)
-    } else {
-        CollectionFactory.createFilePathMap()
-    }
-
-internal fun pathsEqual(projectBase: String, path1: String, path2: String): Boolean =
-    path2 in createPathIdentitySet(projectBase, listOf(path1))
-
 private val WINDOWS_ABSOLUTE_PATH = Regex("^[A-Za-z]:/.*")
 
 private fun normalizeProjectPath(path: String): String = path.replace('\\', '/')
-
-private fun normalizeProjectAbsolutePath(projectBase: String, path: String): String {
-    val base = normalizeProjectPath(projectBase).trimEnd('/')
-    if (!isWindowsAbsolutePath(path) || !isWindowsAbsolutePath(base)) return path
-
-    val baseWithSlash = "$base/"
-    return when {
-        samePath(path, base) -> base
-        startsWithPath(path, baseWithSlash) -> "$base/${path.substring(baseWithSlash.length)}"
-        else -> path
-    }
-}
-
-private fun isAbsolutePath(path: String): Boolean =
-    path.startsWith("/") || WINDOWS_ABSOLUTE_PATH.matches(path)
 
 private fun isWindowsAbsolutePath(path: String): Boolean = WINDOWS_ABSOLUTE_PATH.matches(path)
 

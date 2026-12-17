@@ -1,457 +1,162 @@
 package com.ashotn.opencode.relay.settings
 
-import com.ashotn.opencode.relay.OpenCodeExecutableResolutionState
 import com.ashotn.opencode.relay.OpenCodeInfo
 import com.ashotn.opencode.relay.OpenCodePlugin
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.ConfigurationException
-import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
-import java.awt.Component
-import java.awt.Container
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
+import com.intellij.util.ui.UIUtil
+import com.intellij.util.xmlb.XmlSerializer
+import org.jdom.Element
+import javax.swing.JCheckBox
 import javax.swing.text.JTextComponent
 import kotlin.test.assertFailsWith
 
 class OpenCodeSettingsConfigurableTest : BasePlatformTestCase() {
+    fun testLegacySettingsReturnToDiscoveryAndOnlyTheV2PathSurvivesReload() {
+        val xml = Element("OpenCodeRelaySettings")
+        xml.addContent(Element("option").setAttribute("name", "inlineDiffEnabled").setAttribute("value", "false"))
+        xml.addContent(Element("option").setAttribute("name", "executablePath").setAttribute("value", "/old/opencode-v1"))
+        val settings = OpenCodeSettings.getInstance(project)
+        settings.loadState(XmlSerializer.deserialize(xml, OpenCodeSettings.State::class.java))
+        assertEquals("", settings.executablePath)
+        assertFalse(settings.inlineDiffEnabled)
+
+        settings.executablePath = "/private/opencode-v2"
+        val saved = XmlSerializer.serialize(settings.state)
+        settings.loadState(XmlSerializer.deserialize(saved, OpenCodeSettings.State::class.java))
+        assertEquals("/private/opencode-v2", settings.executablePath)
+    }
 
     override fun tearDown() {
         try {
-            val settings = OpenCodeSettings.getInstance(project)
-            settings.serverAuthUsername = OpenCodeSettings.DEFAULT_SERVER_AUTH_USERNAME
-            settings.protectPluginLaunchedServerWithAuth = false
-            settings.autoStartOnStartup = false
-            OpenCodeServerAuth.getInstance(project).setPassword("")
+            OpenCodeSettings.getInstance(project).serverEnvironmentVariables = emptyList()
         } finally {
             super.tearDown()
         }
     }
 
-    fun testAutoStartDefaultsOff() {
-        assertFalse(OpenCodeSettings.getInstance(project).autoStartOnStartup)
-        assertFalse(OpenCodeSettings.State().autoStartOnStartup)
-    }
-
-    fun testIsModifiedWhenOnlyCorsOriginsChange() {
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverCorsOriginsModel.setItems(
-                    listOf(OpenCodeSettingsConfigurable.CorsOriginRow("http://localhost:5173"))
-                )
-            }
-
-            assertTrue(configurable.isModified())
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testIsModifiedWhenOnlyEnvironmentVariablesChange() {
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverEnvironmentVariablesModel.setItems(
-                    listOf(OpenCodeSettings.EnvironmentVariable("FOO", "bar"))
-                )
-            }
-
-            assertTrue(configurable.isModified())
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyPersistsAutoStartSetting() {
+    fun testEnvironmentEditsAreValidatedPersistedAndPassedToExecutableChecks() {
         val settings = OpenCodeSettings.getInstance(project)
-        val configurable = OpenCodeSettingsConfigurable(project)
-
+        settings.executablePath = "/private/fake-opencode"
+        settings.serverEnvironmentVariables =
+            listOf(OpenCodeSettings.EnvironmentVariable("XDG_DATA_HOME", "/disposable/personal"))
+        var probedEnvironment: Map<String, String>? = null
+        val configurable = OpenCodeSettingsConfigurable(project).apply {
+            executableResolver = { path, environment ->
+                probedEnvironment = environment
+                OpenCodeInfo(requireNotNull(path), "2.1.4")
+            }
+        }
         try {
-            getOnEdt { configurable.createComponent() }
-            runOnEdt {
-                configurable.autoStartOnStartupCheckBox.isSelected = true
+            onEdt {
+                configurable.createComponent()
+                assertTrue(configurable.environmentTable.editCellAt(0, 1))
+                (configurable.environmentTable.editorComponent as JTextComponent).text = "/disposable/work data"
+                assertTrue(configurable.isModified)
+                assertEquals("/disposable/personal", settings.serverEnvironmentVariables.single().value)
                 configurable.apply()
+                assertFalse(configurable.isModified)
             }
-
-            assertTrue(settings.autoStartOnStartup)
+            assertEquals(mapOf("XDG_DATA_HOME" to "/disposable/work data"), probedEnvironment)
+            assertEquals("/disposable/work data", settings.serverEnvironmentVariables.single().value)
         } finally {
-            runOnEdt { configurable.disposeUIResources() }
+            onEdt { configurable.disposeUIResources() }
         }
     }
 
-    fun testApplyPersistsServerEnvironmentVariables() {
+    fun testInvalidEnvironmentDoesNotOverwriteSettingsOrProbe() {
         val settings = OpenCodeSettings.getInstance(project)
-        val configurable = OpenCodeSettingsConfigurable(project)
-
+        val original = listOf(OpenCodeSettings.EnvironmentVariable("XDG_DATA_HOME", "/disposable/personal"))
+        settings.serverEnvironmentVariables = original
+        val configurable = OpenCodeSettingsConfigurable(project).apply {
+            executableResolver = { _, _ -> error("Invalid environment must not be used for probes") }
+        }
         try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverEnvironmentVariablesModel.setItems(
+            onEdt {
+                configurable.createComponent()
+                for (invalid in listOf(
+                    listOf(OpenCodeSettings.EnvironmentVariable("INVALID=NAME", "value")),
+                    listOf(OpenCodeSettings.EnvironmentVariable("XDG_DATA_HOME", "bad\u0000value")),
                     listOf(
-                        OpenCodeSettings.EnvironmentVariable("FOO", "bar"),
-                        OpenCodeSettings.EnvironmentVariable("HELLO", "world"),
-                    )
-                )
-                configurable.apply()
+                        OpenCodeSettings.EnvironmentVariable(" PATH ", "/one"),
+                        OpenCodeSettings.EnvironmentVariable("path", "/two"),
+                    ),
+                )) {
+                    configurable.environmentModel.setItems(invalid)
+                    assertFailsWith<ConfigurationException> { configurable.apply() }
+                    assertEquals(original, settings.serverEnvironmentVariables)
+                }
             }
-
-            assertEquals(
-                listOf(
-                    OpenCodeSettings.EnvironmentVariable("FOO", "bar"),
-                    OpenCodeSettings.EnvironmentVariable("HELLO", "world"),
-                ),
-                settings.serverEnvironmentVariables,
-            )
         } finally {
-            runOnEdt { configurable.disposeUIResources() }
+            onEdt { configurable.disposeUIResources() }
         }
     }
 
-    fun testApplyPersistsServeCommandOptions() {
+    fun testInvalidExecutableKeepsTheLastValidatedPathAndResolution() {
         val settings = OpenCodeSettings.getInstance(project)
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverHostnameField.text = "0.0.0.0"
-                configurable.serverMdnsEnabledCheckBox.isSelected = true
-                configurable.serverMdnsDomainField.text = "relay.local"
-                configurable.serverCorsOriginsModel.setItems(
-                    listOf(
-                        OpenCodeSettingsConfigurable.CorsOriginRow("http://localhost:5173"),
-                        OpenCodeSettingsConfigurable.CorsOriginRow("https://app.example.com"),
-                    )
-                )
-                configurable.apply()
-            }
-
-            assertEquals("0.0.0.0", settings.serverHostname)
-            assertTrue(settings.serverMdnsEnabled)
-            assertEquals("relay.local", settings.serverMdnsDomain)
-            assertEquals("http://localhost:5173\nhttps://app.example.com", settings.serverCorsOrigins)
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyPersistsServerAuthenticationSettings() {
-        val settings = OpenCodeSettings.getInstance(project)
-        val serverAuth = OpenCodeServerAuth.getInstance(project)
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverAuthUsernameField.text = "alice"
-                configurable.serverAuthPasswordField.text = "secret"
-                configurable.protectPluginLaunchedServerWithAuthCheckBox.isSelected = true
-                configurable.apply()
-            }
-
-            assertEquals("alice", settings.serverAuthUsername)
-            assertTrue(settings.protectPluginLaunchedServerWithAuth)
-            assertEquals("secret", serverAuth.password())
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyDefaultsBlankServerAuthUsername() {
-        val settings = OpenCodeSettings.getInstance(project)
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverAuthUsernameField.text = "   "
-                configurable.apply()
-            }
-
-            assertEquals(OpenCodeSettings.DEFAULT_SERVER_AUTH_USERNAME, settings.serverAuthUsername)
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyRejectsProtectedServerWithoutPassword() {
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.protectPluginLaunchedServerWithAuthCheckBox.isSelected = true
-                configurable.serverAuthPasswordField.text = ""
-            }
-
-            val exception = assertFailsWith<ConfigurationException> {
-                runOnEdt { configurable.apply() }
-            }
-            assertTrue(exception.localizedMessage.orEmpty().contains("protect the server launched by plugin"))
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyCommitsActiveCorsCellEdit() {
-        val settings = OpenCodeSettings.getInstance(project)
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverCorsOriginsModel.setItems(
-                    listOf(OpenCodeSettingsConfigurable.CorsOriginRow("http://localhost:5173"))
-                )
-                assertTrue(configurable.serverCorsOriginsTable.editCellAt(0, 0))
-                val editor = configurable.serverCorsOriginsTable.editorComponent as? JTextComponent
-                    ?: error("CORS editor component not found")
-                editor.text = "https://app.example.com"
-                configurable.apply()
-            }
-
-            assertEquals("https://app.example.com", settings.serverCorsOrigins)
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyPreservesEnvValueWhitespaceAndDropsBlankNames() {
-        val settings = OpenCodeSettings.getInstance(project)
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverEnvironmentVariablesModel.setItems(
-                    listOf(
-                        OpenCodeSettings.EnvironmentVariable(" FOO ", "  spaced value  "),
-                        OpenCodeSettings.EnvironmentVariable("", "should be dropped"),
-                    )
-                )
-                configurable.apply()
-            }
-
-            assertEquals(
-                listOf(OpenCodeSettings.EnvironmentVariable("FOO", "  spaced value  ")),
-                settings.serverEnvironmentVariables,
-            )
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyRejectsReservedServerAuthEnvironmentVariables() {
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverEnvironmentVariablesModel.setItems(
-                    listOf(OpenCodeSettings.EnvironmentVariable("OPENCODE_SERVER_PASSWORD", "secret"))
-                )
-            }
-
-            val exception = assertFailsWith<ConfigurationException> {
-                runOnEdt { configurable.apply() }
-            }
-            assertTrue(exception.localizedMessage.orEmpty().contains("Server Authentication fields"))
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyRejectsDuplicateEnvironmentVariableNamesIgnoringCase() {
-        val configurable = OpenCodeSettingsConfigurable(project)
-
-        try {
-            getOnEdt { configurable.createComponent() }
-
-            runOnEdt {
-                configurable.serverEnvironmentVariablesModel.setItems(
-                    listOf(
-                        OpenCodeSettings.EnvironmentVariable("FOO", "one"),
-                        OpenCodeSettings.EnvironmentVariable(" foo ", "two"),
-                    )
-                )
-            }
-
-            val exception = assertFailsWith<ConfigurationException> {
-                runOnEdt { configurable.apply() }
-            }
-            assertTrue(exception.localizedMessage.orEmpty().contains("must be unique"))
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyAllowsSavingWhenPathIsBlankAndResolutionFails() {
-        val settings = OpenCodeSettings.getInstance(project)
-        settings.executablePath = "C:/Users/VM/AppData/Roaming/npm/opencode.cmd"
-        OpenCodePlugin.getInstance(project).setExecutableResolutionState(
-            OpenCodeExecutableResolutionState.Resolved(OpenCodeInfo(settings.executablePath, "1.2.3"))
-        )
-
+        val original = OpenCodeInfo("/private/opencode", "2.1.4")
         val configurable = OpenCodeSettingsConfigurable(project).apply {
-            executableResolver = { null }
+            executableResolver = { path, _ -> original.takeIf { path == it.path } }
         }
-
         try {
-            val component = getOnEdt { configurable.createComponent() }
-            val executableField = findFirst(component, TextFieldWithBrowseButton::class.java)
-                ?: error("Executable path field not found")
+            onEdt {
+                configurable.createComponent()
+                configurable.executablePathField.text = original.path
+                configurable.apply()
 
-            runOnEdt { executableField.text = "" }
-            runOnEdt { configurable.apply() }
-
-            assertEquals("", settings.executablePath)
-            assertNull(OpenCodePlugin.getInstance(project).openCodeInfo)
+                configurable.executablePathField.text = "/invalid/opencode"
+                assertFailsWith<ConfigurationException> { configurable.apply() }
+            }
+            assertEquals(original.path, settings.executablePath)
+            assertEquals(original, OpenCodePlugin.getInstance(project).openCodeInfo)
         } finally {
-            runOnEdt { configurable.disposeUIResources() }
+            onEdt { configurable.disposeUIResources() }
         }
     }
 
-    fun testApplyBlocksSavingWhenExplicitPathFailsResolution() {
+    fun testCompanionControlsGuidanceAvailabilityButNotAutomaticMcp() {
         val settings = OpenCodeSettings.getInstance(project)
-        settings.executablePath = "C:/existing/opencode"
-
+        val original = settings.state.deepCopy()
         val configurable = OpenCodeSettingsConfigurable(project).apply {
-            executableResolver = { null }
+            executableResolver = { _, _ -> error("Guidance settings must not probe executables") }
         }
-
         try {
-            val component = getOnEdt { configurable.createComponent() }
-            val executableField = findFirst(component, TextFieldWithBrowseButton::class.java)
-                ?: error("Executable path field not found")
+            onEdt {
+                settings.relayCompanionEnabled = true
+                settings.relayPromptEnabled = true
+                settings.autoConnectJetBrainsMcp = true
+                val panel = configurable.createComponent()
+                val checkBoxes = UIUtil.findComponentsOfType(panel, JCheckBox::class.java).associateBy { it.text }
+                val guidance = checkBoxes.getValue("Inject JetBrains prompt guidance")
+                val companion = checkBoxes.getValue("Enable Relay companion")
+                val mcp = checkBoxes.getValue("Automatically connect JetBrains MCP")
 
-            runOnEdt { executableField.text = "C:/invalid/opencode" }
+                guidance.doClick()
+                configurable.apply()
+                assertFalse(settings.relayPromptEnabled)
+                assertTrue(settings.relayCompanionEnabled)
 
-            assertFailsWith<ConfigurationException> {
-                runOnEdt { configurable.apply() }
+                guidance.doClick()
+                configurable.apply()
+                companion.doClick()
+                assertFalse(guidance.isEnabled)
+                configurable.apply()
+                assertFalse(settings.relayCompanionEnabled)
+                assertTrue(settings.relayPromptEnabled)
+                assertTrue(settings.autoConnectJetBrainsMcp)
+
+                mcp.doClick()
+                configurable.apply()
+                assertFalse(settings.autoConnectJetBrainsMcp)
             }
-            assertEquals("C:/existing/opencode", settings.executablePath)
         } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplyAttemptsAutoResolveWhenPathBlankAndResolutionStillPending() {
-        val settings = OpenCodeSettings.getInstance(project)
-        settings.executablePath = ""
-        OpenCodePlugin.getInstance(project).setExecutableResolutionState(OpenCodeExecutableResolutionState.Resolving)
-
-        val resolveCalls = AtomicInteger(0)
-        val configurable = OpenCodeSettingsConfigurable(project).apply {
-            executableResolver = {
-                resolveCalls.incrementAndGet()
-                null
+            onEdt {
+                configurable.disposeUIResources()
+                settings.loadState(original)
             }
         }
-
-        try {
-            getOnEdt { configurable.createComponent() }
-            runOnEdt { configurable.apply() }
-
-            assertEquals(1, resolveCalls.get())
-            assertEquals("", settings.executablePath)
-            assertEquals(
-                OpenCodeExecutableResolutionState.NotFound,
-                OpenCodePlugin.getInstance(project).executableResolutionState,
-            )
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
     }
 
-    fun testApplySkipsResolveWhenPathBlankAndNotFoundAlreadyResolved() {
-        val settings = OpenCodeSettings.getInstance(project)
-        settings.executablePath = ""
-        OpenCodePlugin.getInstance(project).setExecutableResolutionState(OpenCodeExecutableResolutionState.NotFound)
-
-        val resolveCalls = AtomicInteger(0)
-        val configurable = OpenCodeSettingsConfigurable(project).apply {
-            executableResolver = {
-                resolveCalls.incrementAndGet()
-                null
-            }
-        }
-
-        try {
-            getOnEdt { configurable.createComponent() }
-            runOnEdt { configurable.apply() }
-
-            assertEquals(0, resolveCalls.get())
-            assertEquals("", settings.executablePath)
-            assertEquals(
-                OpenCodeExecutableResolutionState.NotFound,
-                OpenCodePlugin.getInstance(project).executableResolutionState,
-            )
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    fun testApplySkipsResolveWhenNoSettingsChangeAndResolutionAlreadyResolved() {
-        val settings = OpenCodeSettings.getInstance(project)
-        settings.executablePath = "C:/existing/opencode"
-        OpenCodePlugin.getInstance(project).setExecutableResolutionState(
-            OpenCodeExecutableResolutionState.Resolved(OpenCodeInfo(settings.executablePath, "1.2.3"))
-        )
-
-        val resolveCalls = AtomicInteger(0)
-        val configurable = OpenCodeSettingsConfigurable(project).apply {
-            executableResolver = {
-                resolveCalls.incrementAndGet()
-                OpenCodeInfo("C:/resolved/opencode", "1.2.3")
-            }
-        }
-
-        try {
-            getOnEdt { configurable.createComponent() }
-            runOnEdt { configurable.apply() }
-
-            assertEquals(0, resolveCalls.get())
-            assertEquals("C:/existing/opencode", settings.executablePath)
-        } finally {
-            runOnEdt { configurable.disposeUIResources() }
-        }
-    }
-
-    private fun runOnEdt(action: () -> Unit) {
-        ApplicationManager.getApplication().invokeAndWait(action)
-    }
-
-    private fun <T> getOnEdt(action: () -> T): T {
-        val resultRef = AtomicReference<T>()
-        ApplicationManager.getApplication().invokeAndWait {
-            resultRef.set(action())
-        }
-        return resultRef.get()
-    }
-
-    private fun <T : Component> findFirst(root: Component, clazz: Class<T>): T? {
-        if (clazz.isInstance(root)) return clazz.cast(root)
-        if (root is Container) {
-            for (child in root.components) {
-                val found = findFirst(child, clazz)
-                if (found != null) return found
-            }
-        }
-        return null
-    }
+    private fun onEdt(action: () -> Unit) = ApplicationManager.getApplication().invokeAndWait(action)
 }

@@ -1,156 +1,87 @@
-# OpenCode Relay for JetBrains IDEs
+<p align="center">
+  <img src="src/main/resources/META-INF/pluginIcon.svg" width="72" height="72" alt="">
+</p>
 
-[![JetBrains Marketplace](https://img.shields.io/jetbrains/plugin/v/30674-opencode-relay?label=JetBrains%20Marketplace)](https://plugins.jetbrains.com/plugin/30674-opencode-relay)
+<h1 align="center">OpenCode Relay</h1>
 
-Integrates the [OpenCode](https://opencode.ai) AI coding assistant into IntelliJ-based IDEs.
-<table>
-  <tr>
-    <td width="33%">
-      <img height="300" src="https://github.com/user-attachments/assets/444bb0d1-2f13-495a-9bd2-b0b8fb54b4a5" alt="Screenshot 1" />
-      <p align="center"><b>Inline diffs</b></p>
-    </td>
-    <td width="33%">
-      <img height="300" src="https://github.com/user-attachments/assets/1eb25eac-06aa-4f67-90eb-45c911627735" alt="Screenshot 2" />
-      <p align="center"><b>Detailed 3 panel diff</b></p>
-    </td>
-    <td width="33%">
-      <img height="300" src="https://github.com/user-attachments/assets/165dfcd4-592b-46fa-9015-37841a3fe070" alt="Screenshot 3" />
-      <p align="center"><b>Customizable Settings</b></p>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  Run OpenCode and review its changes in your JetBrains IDE.
+</p>
 
-## Features
+<p align="center">
+  <a href="https://plugins.jetbrains.com/plugin/30674-opencode-relay"><strong>Install from JetBrains Marketplace</strong></a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="https://github.com/AshotN/OpenCode-Relay/issues">Report an issue</a>
+</p>
 
-### Server lifecycle management
+Relay runs the regular [OpenCode](https://opencode.ai) client beside your editor. Pick up a session you started
+in the terminal, point OpenCode at a few lines of code, and watch the diff update in a JetBrains editor tab.
 
-The plugin can launch, monitor, and stop the OpenCode server for you.
+## Get started
 
-- **Start / Stop** — Start the server from the tool window with a single click. The plugin spawns
-  `opencode serve --port <port>` in the project directory.
-- **Auto-detect a running server** — If OpenCode is already running on the configured port (e.g. started from the
-  terminal), the plugin connects to it automatically without taking ownership of the process.
+1. Install [OpenCode CLI](https://opencode.ai/docs/) and check that `opencode --version` reports **2.x**.
+2. In a JetBrains IDE **2025.3 or newer**, open **Settings → Plugins → Marketplace** and install **OpenCode Relay**.
+3. Open a Git project, then choose **View → Tool Windows → OpenCode Relay**.
 
-Once the server is running the plugin connects over SSE (Server-Sent Events) to receive real-time events.
+If the IDE can't find `opencode`, set **OpenCode path** under **Settings → Tools → OpenCode Relay**.
+Still using OpenCode 1.x? Use [Relay 3.0.0](https://github.com/AshotN/OpenCode-Relay/releases/tag/v3.0.0).
 
-### Session list
+## From selection to diff
 
-The **Session changes** panel lists all root sessions. Each row shows:
+### 1. Point OpenCode at the code
 
-- Session title and a short description
-- A spinner while the session is actively running
-- The number of files being tracked in that session
+Select a function and press <kbd>Alt</kbd>+<kbd>X</kbd>. Relay inserts a file and line reference into the
+embedded prompt without copying the source. Add your request, then press <kbd>Enter</kbd> to send it.
 
-Clicking a session row makes it the active session; the file list updates to show only that session's changes.
-
-### Modified-files list
-
-The **Files** pane shows every file touched by the selected session:
-
-| State    | Visual                     |
-|----------|----------------------------|
-| Modified | Bold filename              |
-| Added    | Green filename             |
-| Deleted  | Red strikethrough filename |
-
-Interact with the list:
-
-- **Double-click** a file — opens a diff view (see below)
-- **Right-click** — context menu with _Jump to Source_ and _Open Diff_
-- **F4** (or IDE's _Jump to Source_ shortcut) — navigate directly to the file in the editor
-
-### Inline diff in the editor
-
-While a session is active, changed lines are highlighted inlined in the editor:
-
-- **Added lines** — green background highlight
-- **Removed lines** — rendered as red inlay blocks above the insertion point, showing the original content that was
-  deleted
-
-_Due to OpenCode limitations, only the last write will be shown._
-
-This feature can be toggled in settings.
-
-### Diff view of modified files
-
-Double-clicking a file in the modified-files list opens a standard JetBrains **diff editor tab** comparing:
-
-- **Left side** — the session baseline (the content before the agent started making changes)
-- **Middle** - The current file on disk
-- **Right side** — The changes the AI had made to the file
-
-### Send selection to TUI
-
-Share code from the editor directly with OpenCode's prompt input:
-
-- Select any code in the editor
-- Use **Send Selection to OpenCode** from the right-click context menu
-- The selection is sent as a fenced code block (with filename and line range) to the active TUI session's prompt input
-  buffer
-
-The text is appended — not submitted — so you retain full control before pressing Enter in the TUI.
-
-You can also send file and folder paths to the TUI by right-clicking them in the project view.
-
-### Open in browser
-
-The **Open in Browser** toolbar button opens the OpenCode web UI in your default browser.
-
-### New session in TUI
-
-The **New Session** toolbar button creates a new OpenCode session and immediately switches the active TUI instance to
-it.
-
-### Permission prompts
-
-When any agent requests permission, a prompt appears at the bottom of the panel with three choices:
-
-- **Allow** — permit this one request
-- **Allow Always** — permit this type of request for the rest of the session
-- **Reject** — deny the request
-
-Responses are sent back to the server immediately.
-
-## Requirements
-
-- A JetBrains IDE based on IntelliJ Platform 2025.3 or later
-- [OpenCode CLI](https://opencode.ai/docs) version `1.16.0+` installed and on `PATH` (or the path configured in
-  settings)
-
-## JetBrains MCP
-
-OpenCode Relay will warn you when JetBrains MCP is disabled or when a running OpenCode server is not connected to it.
-
-**It is highly recommended to enable JetBrains MCP for the best experience.**
-
-To enable JetBrains MCP:
-
-1. Open **Settings | Tools | MCP Server** in your JetBrains IDE and enable the server.
-2. Note the MCP server URL or port shown in the IDE settings.
-3. Add a `jetbrains` MCP server to your `opencode.json`.
-4. Restart the OpenCode server so it reloads the config.
-
-Basic `opencode.json` example:
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "jetbrains": {
-      "type": "remote",
-      "url": "http://localhost:64342/sse",
-      "enabled": true
-    }
-  }
-}
+```text
+@src/Retry.kt#18-34 Stop retrying when the caller cancels. Add a regression test.
 ```
 
-Edit `url` to match the host, port, and path from **Settings | Tools | MCP Server**. If your IDE shows a different port,
-replace `64342` with that port.
+With no selection, the shortcut references the line under the caret. In the **Project** view, it works
+on multiple files and folders.
 
-### MCP Tips
+### 2. Review the edit
 
-* You may wish to disable some of the tools provided by the MCP - Settings | Tools | MCP Server | Exposed Tools
-* You may also want to provide some guidance to the agent in your AGENTS.MD file to use any of the tools you have
-  enabled.
-* Models are not likely to use the tools without some guidance.
+Select the session in **Sessions**. In **Files**, double-click a file to open a read-only **Before / After**
+diff. Leave the tab open while OpenCode works. It keeps following that session even if you select another one.
+
+| What you want to see                           | Where to look                                                                            |
+|------------------------------------------------|------------------------------------------------------------------------------------------|
+| The net changes across the conversation        | **Files → Whole session**                                                                |
+| What changed in response to your last prompt   | **Files → Latest turn**                                                                  |
+| Where OpenCode last edited the current project | Inline highlights in the editor                                                          |
+| How your own edits compare with the original   | Right-click a file → **Compare Before with Current File**. The current side is editable. |
+
+If you follow up with “Why did you change that?”, **Latest turn** can be empty. Inline highlights stay on
+the last turn that changed files. Press <kbd>Esc</kbd> in **Sessions** to clear the selection and highlights.
+
+## Switch sessions
+
+**Sessions** shows recent conversations for the current project, with pinned sessions first. Expand a row
+to see what a subagent did, or choose **All projects** to find a conversation from another directory.
+Press <kbd>Shift</kbd>+<kbd>F12</kbd> in **Sessions** to start a new session in the current project.
+
+By default, selecting a session also switches the embedded terminal, and vice versa. Use **Open in Terminal**
+or **Open in Browser** on the toolbar to work outside the IDE. OpenCode's shared service keeps running when
+you close the IDE.
+
+## Give OpenCode access to IDE tools
+
+Enable **Settings → Tools → MCP Server** with **Streamable HTTP**. Relay connects automatically, so you
+don't need to edit `opencode.json`. Other OpenCode clients working in the same project directory can use
+those tools while the IDE is connected.
+
+To opt out, turn off **Automatically connect JetBrains MCP** under **Settings → Tools → OpenCode Relay**.
+
+## Common questions
+
+**Why are changes missing from Files?**
+
+OpenCode needs Git to record snapshots. Make sure Git is available to OpenCode and the project is a Git
+repository before the first edit. Initializing Git later won't recover earlier changes.
+
+**Can I keep session sync without adding instructions to my prompts?**
+
+Yes. In Relay settings, leave **Enable Relay companion** on and turn off **Inject JetBrains prompt guidance**.
+Relay installs the companion in OpenCode's configuration directory when the embedded client starts.
+

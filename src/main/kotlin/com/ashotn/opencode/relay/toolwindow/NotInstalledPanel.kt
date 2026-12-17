@@ -35,7 +35,7 @@ class NotInstalledPanel : JPanel(GridBagLayout()) {
         }
 
         val subtitleLabel = JBLabel(
-            "<html><center>To get started, install OpenCode<br>and make sure it's available on your PATH.</center></html>",
+            "<html><center>Install OpenCode V2 and make sure it’s available on your PATH,<br>or select its executable in OpenCode Relay settings.</center></html>",
             SwingConstants.CENTER
         ).apply {
             font = base.deriveFont(base.size * 1.1f)

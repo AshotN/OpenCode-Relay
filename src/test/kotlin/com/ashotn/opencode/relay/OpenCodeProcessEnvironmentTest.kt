@@ -1,11 +1,13 @@
 package com.ashotn.opencode.relay
 
+import com.intellij.openapi.util.SystemInfo
 import org.junit.After
 import org.junit.Test
-import java.io.File
+import java.nio.file.Path
+import java.nio.file.Files
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 class OpenCodeProcessEnvironmentTest {
 
@@ -17,109 +19,97 @@ class OpenCodeProcessEnvironmentTest {
     }
 
     @Test
-    fun `configure applies custom environment variables`() {
-        OpenCodeProcessEnvironment.userEnvironmentProvider = { emptyMap() }
-        val processBuilder = ProcessBuilder("opencode")
-
-        OpenCodeProcessEnvironment.configure(
-            processBuilder,
-            "/tmp/opencode",
-            mapOf(
-                "FOO" to "bar",
-                "BAR" to "  spaced value  ",
-            ),
-        )
-
-        assertEquals("bar", processBuilder.environment()["FOO"])
-        assertEquals("  spaced value  ", processBuilder.environment()["BAR"])
+    fun `config query uses native stdout and environment and rejects failed or malformed output`() {
+        val root = Files.createTempDirectory("relay config query ").toFile()
+        try {
+            val executable = root.resolve("opencode").apply {
+                writeText("""
+                    #!/bin/sh
+                    [ "${'$'}#" = 3 ] && [ "${'$'}1" = debug ] && [ "${'$'}2" = paths ] && [ "${'$'}3" = config ] || exit 2
+                    printf 'native diagnostic\n' >&2
+                    printf '%s\r\n' "${'$'}RELAY_QUERY_RESULT"
+                    exit "${'$'}{RELAY_QUERY_EXIT:-0}"
+                """.trimIndent())
+                setExecutable(true)
+            }
+            val expected = root.resolve("native config with trailing space ").toPath()
+            val environment = mapOf("RELAY_QUERY_RESULT" to expected.toString(), "OPENCODE_CONFIG_DIR" to "/not-the-result")
+            assertEquals(expected, OpenCodeProcessEnvironment.tuiConfigDirectory(executable.path, environment))
+            assertFailsWith<IllegalStateException> {
+                OpenCodeProcessEnvironment.tuiConfigDirectory(executable.path, environment + ("RELAY_QUERY_EXIT" to "1"))
+            }
+            for (invalid in listOf("", "relative/path", "/path\nextra output")) {
+                assertFailsWith<IllegalArgumentException> {
+                    OpenCodeProcessEnvironment.tuiConfigDirectory(executable.path, environment + ("RELAY_QUERY_RESULT" to invalid))
+                }
+            }
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
-    fun `configure ignores blank names and still prepends nvm path`() {
-        OpenCodeProcessEnvironment.userEnvironmentProvider = { emptyMap() }
-        val processBuilder = ProcessBuilder("opencode")
-        processBuilder.environment()["PATH"] = "/usr/bin"
-
-        OpenCodeProcessEnvironment.configure(
-            processBuilder,
-            "/Users/test/.nvm/versions/node/v20.0.0/bin/opencode",
-            mapOf(
-                " PATH " to "/custom/bin",
-                " " to "ignored",
-                "FOO" to "bar",
-            ),
+    fun `discovery follows configured state root rather than config or data roots`() {
+        val root = Path.of(System.getProperty("java.io.tmpdir")).toAbsolutePath()
+        assertEquals(
+            root.resolve("work state/opencode/service.json"),
+            OpenCodeProcessEnvironment.serviceRegistrationFile(mapOf(
+                " XDG_STATE_HOME " to root.resolve("work state").toString(),
+                "XDG_DATA_HOME" to root.resolve("other data").toString(),
+                "OPENCODE_CONFIG_DIR" to root.resolve("other config").toString(),
+            )),
         )
-
-        val path = processBuilder.environment()["PATH"] ?: error("PATH was not set")
-        val nvmBinDirectory = "/Users/test/.nvm/versions/node/v20.0.0/bin"
-
-        assertTrue(path.startsWith(nvmBinDirectory + File.pathSeparator))
-        assertTrue(path.contains("/custom/bin"))
-        assertEquals("bar", processBuilder.environment()["FOO"])
-        assertFalse(processBuilder.environment().containsKey(" "))
+        assertEquals(
+            root.resolve(".local/state/opencode/service.json"),
+            OpenCodeProcessEnvironment.serviceRegistrationFile(mapOf(
+                "XDG_STATE_HOME" to "", "HOME" to root.toString(), "USERPROFILE" to root.toString(),
+            )),
+        )
     }
 
     @Test
-    fun `configure applies shell PATH before custom overrides`() {
+    fun `discovery errors identify invalid input without exposing its value`() {
+        for ((environment, source) in listOf(
+            mapOf("XDG_STATE_HOME" to "relative/state") to "XDG_STATE_HOME",
+            mapOf("XDG_STATE_HOME" to "invalid\u0000value") to "XDG_STATE_HOME",
+            mapOf("XDG_STATE_HOME" to "", "HOME" to "relative/home", "USERPROFILE" to "relative/home") to
+                if (SystemInfo.isWindows) "USERPROFILE" else "HOME",
+        )) {
+            val error = assertFailsWith<IllegalArgumentException> {
+                OpenCodeProcessEnvironment.serviceRegistrationFile(environment)
+            }
+            assertEquals("$source must be a valid absolute path", error.message)
+        }
+    }
+
+    @Test
+    fun `configure inherits only PATH from the shell`() {
         OpenCodeProcessEnvironment.userEnvironmentProvider = {
-            mapOf(
-                "PATH" to "/shell/bin",
-                "SHELL_VAR" to "from-shell",
-                "FOO" to "from-shell",
-            )
+            mapOf("Path" to "/shell/bin", "SHELL_VAR" to "from-shell")
         }
         val processBuilder = ProcessBuilder("opencode")
         processBuilder.environment()["PATH"] = "/ide/bin"
 
-        OpenCodeProcessEnvironment.configure(
-            processBuilder,
-            "/tmp/opencode",
-            mapOf(
-                "FOO" to "from-custom",
-                "BAR" to "from-custom",
-            ),
-        )
-
+        OpenCodeProcessEnvironment.configure(processBuilder)
         assertEquals("/shell/bin", processBuilder.environment()["PATH"])
         assertFalse(processBuilder.environment().containsKey("SHELL_VAR"))
-        assertEquals("from-custom", processBuilder.environment()["FOO"])
-        assertEquals("from-custom", processBuilder.environment()["BAR"])
     }
 
     @Test
-    fun `pathEnvironmentValue reads shell PATH case insensitively`() {
-        OpenCodeProcessEnvironment.userEnvironmentProvider = { mapOf("Path" to "/shell/bin") }
-
-        assertEquals("/shell/bin", OpenCodeProcessEnvironment.pathEnvironmentValue())
-    }
-
-    @Test
-    fun `terminalCommand applies custom environment variables`() {
-        OpenCodeProcessEnvironment.userEnvironmentProvider = { emptyMap() }
-        val command = OpenCodeProcessEnvironment.terminalCommand(
-            listOf("/tmp/opencode", "attach", "http://127.0.0.1:4096"),
-            mapOf(
-                "FOO" to "bar",
-                "BAR" to "  spaced value  ",
-            ),
+    fun `embedded terminal passes arguments and environment without shell quoting or expansion`() {
+        val executable = "C:\\Program Files\\OpenCode\\opencode-cli.exe"
+        val directory = "C:\\project with spaces & symbols\\"
+        val context = """{"directory":"C:\\project","guidance":"quoted \"text\"\nnext line"}"""
+        val environment = mapOf(
+            "RELAY_IDE_CONTEXT" to context,
+            "RELAY_PROBE_VALUE" to "quotes \"quoted\" %PATH% ! caret ^ & |\nnext line",
+            "PATH" to "C:\\custom bin",
         )
 
-        assertEquals("/usr/bin/env", command.first())
-        assertTrue(command.contains("FOO=bar"))
-        assertTrue(command.contains("BAR=  spaced value  "))
-        assertEquals(listOf("/tmp/opencode", "attach", "http://127.0.0.1:4096"), command.takeLast(3))
-    }
+        val options = OpenCodeProcessEnvironment.tuiStartupOptions(executable, directory, environment)
 
-    @Test
-    fun `terminalCommand merges environment variables with nvm path`() {
-        OpenCodeProcessEnvironment.userEnvironmentProvider = { emptyMap() }
-        val command = OpenCodeProcessEnvironment.terminalCommand(
-            listOf("/Users/test/.nvm/versions/node/v20.0.0/bin/opencode", "attach", "http://127.0.0.1:4096"),
-            mapOf("PATH" to "/custom/bin"),
-        )
-
-        val pathEntry = command.firstOrNull { it.startsWith("PATH=") } ?: error("PATH entry not found")
-        assertTrue(pathEntry.startsWith("PATH=/Users/test/.nvm/versions/node/v20.0.0/bin${File.pathSeparator}"))
-        assertTrue(pathEntry.contains("/custom/bin"))
+        assertEquals(listOf(executable, directory), options.shellCommand)
+        assertEquals(directory, options.workingDirectory)
+        assertEquals(environment, options.envVariables)
     }
 }

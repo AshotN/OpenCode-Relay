@@ -1,18 +1,13 @@
 package com.ashotn.opencode.relay.actions
 
-import com.ashotn.opencode.relay.OpenCodePlugin
-import com.ashotn.opencode.relay.ServerState
-import com.ashotn.opencode.relay.tui.OpenCodeTuiClient
 import com.ashotn.opencode.relay.util.applyStrings
-import com.ashotn.opencode.relay.util.showNotification
+import com.ashotn.opencode.relay.util.isOpenCodeTerminalRunning
 import com.ashotn.opencode.relay.util.toProjectRelativePath
 import com.intellij.icons.AllIcons
-import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
-import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.vfs.VirtualFile
 
@@ -24,8 +19,7 @@ class SendProjectViewSelectionAction : AnAction(), DumbAware {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
-        val project = e.project
-        val ready = project != null && OpenCodePlugin.getInstance(project).serverState == ServerState.READY
+        val ready = e.isOpenCodeTerminalRunning(this)
         val selected = resolveSelectedItems(e)
         val strings = stringsFor(selected)
 
@@ -45,22 +39,7 @@ class SendProjectViewSelectionAction : AnAction(), DumbAware {
             formatProjectViewReference(relativePath, item.isDirectory)
         } + " "
 
-        OpenCodeTuiClient.getInstance(project).appendToTuiPrompt(ref) { success, error ->
-            ApplicationManager.getApplication().invokeLater {
-                if (success) {
-                    project.showSendReferenceSuccessNotification(
-                        titleFor(selected),
-                        "${labelFor(selected)} appended to the active session's prompt.",
-                    )
-                } else {
-                    project.showNotification(
-                        "Failed to send selected items",
-                        error ?: "Could not reach the OpenCode server.",
-                        NotificationType.ERROR,
-                    )
-                }
-            }
-        }
+        project.sendReferenceToTerminal(ref, titleFor(selected), labelFor(selected), "Failed to send selected items")
     }
 
     private fun resolveSelectedItems(e: AnActionEvent): List<VirtualFile> {

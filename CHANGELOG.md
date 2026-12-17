@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+<p><strong>OpenCode CLI 2.x is required.</strong> If you still use OpenCode 1.x, stay on Relay 3.0.0.</p>
+
+<p><strong>Breaking Changes</strong></p>
+<ul>
+  <li>Relay looks for OpenCode 2.x on <code>PATH</code> after upgrading. If you use a custom executable, set <strong>OpenCode path</strong> again under <strong>Settings → Tools → OpenCode Relay</strong>.</li>
+  <li>JetBrains prompt guidance defaults to on, even if you previously turned it off. To disable it, uncheck <strong>Inject JetBrains prompt guidance</strong> in Relay settings.</li>
+  <li>OpenCode now manages a shared background service for Relay and the CLI. Relay no longer has per-project server settings or start/stop controls.</li>
+  <li>Answer permission requests in the OpenCode terminal. The lightning button now toggles <strong>Auto Accept</strong> for every client sharing the same <code>cli.json</code>.</li>
+  <li>The Sessions list now loads the 50 most recent top-level sessions for the selected project filter.</li>
+  <li>A read-only <strong>Before / After</strong> diff replaces the three-pane view. To edit alongside the original, right-click a file in <strong>Files</strong> and choose <strong>Compare Before with Current File</strong>.</li>
+</ul>
+
+<p><strong>Added</strong></p>
+<ul>
+  <li>Switch between <strong>Current project</strong> and <strong>All projects</strong>, see pinned sessions first, and expand a session to review a subagent's work.</li>
+  <li>Right-click a session and choose <strong>Auto rename</strong> to have OpenCode generate a title.</li>
+  <li>Switching sessions in the embedded terminal now updates the selection in the IDE's <strong>Sessions</strong> panel.</li>
+  <li>Choose <strong>Whole session</strong> or <strong>Latest turn</strong> in Files. Open diff tabs update as OpenCode works, even after you switch sessions.</li>
+  <li>Relay can connect the local OpenCode service to JetBrains MCP automatically over Streamable HTTP. Existing manual connections take precedence.</li>
+  <li>Customize deleted-line colors under <strong>Settings → Editor → Color Scheme → OpenCode Relay</strong>.</li>
+  <li><strong>Open in Terminal</strong> now supports Ghostty on Linux.</li>
+  <li>Get a warning when OpenCode can't find Git or the project isn't a Git repository. Choose <strong>Check again</strong> after initializing Git.</li>
+</ul>
+
+<p><strong>Changed</strong></p>
+<ul>
+  <li>Manage MCP servers in OpenCode instead of Relay's MCP menu.</li>
+  <li>After an IDE restart, selecting a session restores inline highlights from the last turn that changed files.</li>
+  <li><strong>New Session</strong> always creates a session instead of reusing an empty one.</li>
+</ul>
+
+<p><strong>Fixed</strong></p>
+<ul>
+  <li><strong>Ctrl+F</strong> now reaches OpenCode instead of opening IDE search in the embedded terminal.</li>
+  <li>Refreshing the session list no longer brings back deleted sessions or old titles.</li>
+</ul>
+
 ## [3.0.0] - 2026-08-30
 
 <p><strong>Added</strong></p>

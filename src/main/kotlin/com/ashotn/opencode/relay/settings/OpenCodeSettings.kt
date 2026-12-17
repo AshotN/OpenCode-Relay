@@ -3,6 +3,7 @@ package com.ashotn.opencode.relay.settings
 import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.components.*
 import com.intellij.openapi.project.Project
+import com.intellij.util.xmlb.annotations.OptionTag
 
 @Service(Service.Level.PROJECT)
 @State(
@@ -12,8 +13,6 @@ import com.intellij.openapi.project.Project
 class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
 
     companion object {
-        const val DEFAULT_SERVER_AUTH_USERNAME: String = "opencode"
-
         fun getInstance(project: Project): OpenCodeSettings =
             project.getService(OpenCodeSettings::class.java)
     }
@@ -32,25 +31,17 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
     }
 
     data class State(
-        var serverPort: Int = 4096,
-        var serverHostname: String = "127.0.0.1",
-        var serverMdnsEnabled: Boolean = false,
-        var serverMdnsDomain: String = "opencode.local",
-        var serverCorsOrigins: String = "",
-        var serverAuthUsername: String = DEFAULT_SERVER_AUTH_USERNAME,
-        var protectPluginLaunchedServerWithAuth: Boolean = false,
         var serverEnvironmentVariables: MutableList<EnvironmentVariable> = mutableListOf(),
+        // Ignore the V1 saved path so upgrades return to V2 executable discovery.
+        @field:OptionTag("v2ExecutablePath")
         var executablePath: String = "",
-        var autoStartOnStartup: Boolean = false,
         var inlineDiffEnabled: Boolean = true,
-        var relayPromptInjectionEnabled: Boolean = true,
-        var diffTraceEnabled: Boolean = false,
-        var diffTraceHistoryEnabled: Boolean = false,
+        var relayCompanionEnabled: Boolean = true,
+        var relayPromptEnabled: Boolean = true,
+        var autoConnectJetBrainsMcp: Boolean = true,
         var inlineTerminalEnabled: Boolean = true,
         var sessionsSectionVisible: Boolean = true,
         var terminalEngine: TerminalEngine = TerminalEngine.CLASSIC,
-        var braveModeEnabled: Boolean = false,
-        var jetBrainsMcpWarningEnabled: Boolean = true,
     )
 
     private var state = State()
@@ -60,48 +51,6 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
     override fun loadState(state: State) {
         this.state = state.deepCopy()
     }
-
-    var serverPort: Int
-        get() = state.serverPort
-        set(value) {
-            state.serverPort = value
-        }
-
-    var serverHostname: String
-        get() = state.serverHostname
-        set(value) {
-            state.serverHostname = value
-        }
-
-    var serverMdnsEnabled: Boolean
-        get() = state.serverMdnsEnabled
-        set(value) {
-            state.serverMdnsEnabled = value
-        }
-
-    var serverMdnsDomain: String
-        get() = state.serverMdnsDomain
-        set(value) {
-            state.serverMdnsDomain = value
-        }
-
-    var serverCorsOrigins: String
-        get() = state.serverCorsOrigins
-        set(value) {
-            state.serverCorsOrigins = value
-        }
-
-    var serverAuthUsername: String
-        get() = state.serverAuthUsername
-        set(value) {
-            state.serverAuthUsername = value
-        }
-
-    var protectPluginLaunchedServerWithAuth: Boolean
-        get() = state.protectPluginLaunchedServerWithAuth
-        set(value) {
-            state.protectPluginLaunchedServerWithAuth = value
-        }
 
     var serverEnvironmentVariables: List<EnvironmentVariable>
         get() = state.serverEnvironmentVariables.map { it.copy() }
@@ -115,34 +64,28 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
             state.executablePath = value
         }
 
-    var autoStartOnStartup: Boolean
-        get() = state.autoStartOnStartup
-        set(value) {
-            state.autoStartOnStartup = value
-        }
-
     var inlineDiffEnabled: Boolean
         get() = state.inlineDiffEnabled
         set(value) {
             state.inlineDiffEnabled = value
         }
 
-    var relayPromptInjectionEnabled: Boolean
-        get() = state.relayPromptInjectionEnabled
+    var relayCompanionEnabled: Boolean
+        get() = state.relayCompanionEnabled
         set(value) {
-            state.relayPromptInjectionEnabled = value
+            state.relayCompanionEnabled = value
         }
 
-    var diffTraceEnabled: Boolean
-        get() = state.diffTraceEnabled
+    var relayPromptEnabled: Boolean
+        get() = state.relayPromptEnabled
         set(value) {
-            state.diffTraceEnabled = value
+            state.relayPromptEnabled = value
         }
 
-    var diffTraceHistoryEnabled: Boolean
-        get() = state.diffTraceHistoryEnabled
+    var autoConnectJetBrainsMcp: Boolean
+        get() = state.autoConnectJetBrainsMcp
         set(value) {
-            state.diffTraceHistoryEnabled = value
+            state.autoConnectJetBrainsMcp = value
         }
 
     var inlineTerminalEnabled: Boolean
@@ -163,18 +106,6 @@ class OpenCodeSettings : PersistentStateComponent<OpenCodeSettings.State> {
             state.terminalEngine = value
         }
 
-    var braveModeEnabled: Boolean
-        get() = state.braveModeEnabled
-        set(value) {
-            state.braveModeEnabled = value
-        }
-
-    var jetBrainsMcpWarningEnabled: Boolean
-        get() = state.jetBrainsMcpWarningEnabled
-        set(value) {
-            state.jetBrainsMcpWarningEnabled = value
-        }
-
 }
 
 fun OpenCodeSettings.State.deepCopy(): OpenCodeSettings.State = copy(
@@ -184,25 +115,15 @@ fun OpenCodeSettings.State.deepCopy(): OpenCodeSettings.State = copy(
 fun OpenCodeSettings.snapshot(): OpenCodeSettingsSnapshot = state.toSnapshot()
 
 fun OpenCodeSettings.State.toSnapshot(): OpenCodeSettingsSnapshot = OpenCodeSettingsSnapshot(
-    serverPort = serverPort,
-    serverHostname = serverHostname,
-    serverMdnsEnabled = serverMdnsEnabled,
-    serverMdnsDomain = serverMdnsDomain,
-    serverCorsOrigins = serverCorsOrigins,
-    serverAuthUsername = serverAuthUsername,
-    protectPluginLaunchedServerWithAuth = protectPluginLaunchedServerWithAuth,
     serverEnvironmentVariables = serverEnvironmentVariables.map { it.copy() },
     executablePath = executablePath,
-    autoStartOnStartup = autoStartOnStartup,
     inlineDiffEnabled = inlineDiffEnabled,
-    relayPromptInjectionEnabled = relayPromptInjectionEnabled,
-    diffTraceEnabled = diffTraceEnabled,
-    diffTraceHistoryEnabled = diffTraceHistoryEnabled,
+    relayCompanionEnabled = relayCompanionEnabled,
+    relayPromptEnabled = relayPromptEnabled,
+    autoConnectJetBrainsMcp = autoConnectJetBrainsMcp,
     inlineTerminalEnabled = inlineTerminalEnabled,
     sessionsSectionVisible = sessionsSectionVisible,
     terminalEngine = terminalEngine,
-    braveModeEnabled = braveModeEnabled,
-    jetBrainsMcpWarningEnabled = jetBrainsMcpWarningEnabled,
 )
 
 fun OpenCodeSettings.processEnvironmentVariables(overrides: Map<String, String> = emptyMap()): Map<String, String> =
